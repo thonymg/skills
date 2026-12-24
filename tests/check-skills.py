@@ -37,10 +37,6 @@ TOOLS = ("search_graph|trace_path|detect_changes|index_status|get_code_snippet|"
          "query_graph|get_architecture|list_projects|index_repository|manage_adr|"
          "check_index_coverage|get_graph_schema|search_code|ingest_traces|delete_project")
 LAZY = "trace_path|query_graph|detect_changes|get_architecture|get_graph_schema"
-# Skills that already shipped untested scripts when check 7 was added. Listed,
-# not silenced: they print as debt on every run. Remove a name once its
-# tests/*.sh exists — a NEW skill can't be added here without someone noticing.
-UNTESTED_SCRIPTS_DEBT = {"agents-md-sync", "micro-optimiz"}
 
 
 def md_files(skill_dir):
@@ -143,9 +139,6 @@ def check_scripts_tested(skill, skill_dir):
     in tests/ that exercises it — fix-root shipped two untested scripts with a
     data-loss bug before this check existed."""
     if not any(os.path.isdir(os.path.join(skill_dir, d)) for d in ("scripts", "linter")):
-        return []
-    if skill in UNTESTED_SCRIPTS_DEBT:
-        print(f"debt: {skill} ships untested scripts (UNTESTED_SCRIPTS_DEBT)")
         return []
     tests_dir = os.path.join(ROOT, "tests")
     marker = f"skills/{skill}/"

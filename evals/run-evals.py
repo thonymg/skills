@@ -21,7 +21,7 @@ Usage :
   evals/run-evals.py naming-convention --trials 3      # 3 trials (recommandé)
   evals/run-evals.py naming-convention --without-skill # test de retraite (baseline sans skill)
   evals/run-evals.py naming-convention --without-scripts # skill sans scripts/ ni linter/
-  evals/run-evals.py archi-vide --cases nominal-go-repository
+  evals/run-evals.py fix-root --cases fixture-empty-cart-root-fix
   evals/run-evals.py naming-convention --dry-run       # liste les cas sans appeler claude
 
 Coût : chaque trial = un appel API. 19 cas × 3 trials ≈ 57 sessions.
