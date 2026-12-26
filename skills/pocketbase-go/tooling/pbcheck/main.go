@@ -1,5 +1,3 @@
-// pbcheck runs the pocketbase-go analyzers (see checks/) as one multichecker.
-// Usage: pbcheck -json ./...
 package main
 
 import (

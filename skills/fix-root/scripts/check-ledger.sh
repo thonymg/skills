@@ -1,31 +1,4 @@
 #!/usr/bin/env bash
-# Checks the fix-root ledger — the written trace of the diagnosis — so that
-# "cited", "rejected", "minimal" and "stop retrying" are checked by a script
-# instead of self-reported, and so a killed hypothesis is never re-tested
-# after the context was compacted.
-#
-# Usage:
-#   check-ledger.sh [--final] [--max-lines N] [<ledger>]     (default .fix-root/ledger)
-#
-# Ledger format — one entry per line, fields separated by `|`, `#` comments:
-#   track | short|full|regression
-#   repro | <command that exits non-zero while the bug is present>
-#   H1    | open|killed|confirmed | <path:line> | <statement> | <evidence>
-#   fix   | H1 | fail|pass                 one line per verify-test-first run
-#   allow | <path> | <reason>              extra file the fix may touch (sibling occurrence)
-# Paths are relative to the repository root.
-#
-# Always checked: one track, a repro, every killed/confirmed hypothesis cites
-# a path:line that exists, at most one confirmed, no duplicate statements,
-# full track >= 3 hypotheses, short track exactly 1, and no hypothesis with 2
-# failed fixes (a failed red->green refutes the diagnosis: re-diagnose, don't
-# keep retouching the fix).
-#
-# --final adds: exactly one confirmed hypothesis, and the diff against HEAD
-# only touches the confirmed file, `allow` paths and test files, with no
-# rename and at most --max-lines (default 40) changed non-test lines.
-#
-# Exit codes: 0 = ledger valid, 1 = violations (listed), 2 = usage error.
 set -u
 
 die() { echo "check-ledger: $*" >&2; exit 2; }
@@ -40,11 +13,19 @@ while [ "$#" -gt 0 ]; do
 done
 case "$max_lines" in (*[!0-9]*|"") die "--max-lines takes an integer" ;; esac
 
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"
 ledger="${ledger:-$root/.fix-root/ledger}"
 [ -f "$ledger" ] || die "ledger not found: $ledger (create it at step 1, add .fix-root to .git/info/exclude)"
 ledger="$(cd "$(dirname "$ledger")" && pwd)/$(basename "$ledger")"
 cd "$root" || die "cannot cd to $root"
+
+earlier="$root/.fix-root/untracked"
+list_untracked() {
+  git ls-files --others --exclude-standard | grep -v "^\.fix-root/" | while IFS= read -r p; do
+    grep -qxF -- "$(git hash-object -- "$p" 2>/dev/null) $p" "$earlier" 2>/dev/null || printf '%s\n' "$p"
+  done
+}
 
 errors=()
 err() { errors+=("$*"); }
@@ -107,14 +88,32 @@ if [ "$final" -eq 1 ]; then
     if [ "$p1" != "$confirmed_file" ] && ! grep -qxF -- "$p1" <<<"$allowed"; then
       err "diff touches $p1 — not the confirmed root cause file nor an 'allow' line"
     fi
-  done < <(git diff HEAD -M --name-status; git ls-files --others --exclude-standard | grep -v "^\.fix-root/" | sed 's/^/A\t/')
+  done < <(git diff HEAD -M --name-status; list_untracked | sed 's/^/A\t/')
   while IFS=$'\t' read -r add del p; do
     [ -n "$p" ] && ! is_test "$p" || continue
     [ "$add" = - ] || changed=$((changed + add + del))
   done < <(git diff HEAD -M --numstat)
   while IFS= read -r p; do
     [ -n "$p" ] && ! is_test "$p" && changed=$((changed + $(wc -l <"$p")))
-  done < <(git ls-files --others --exclude-standard | grep -v "^\.fix-root/")
+  done < <(list_untracked)
+  comments="$here/../../strict-core/lib/comments.mjs"
+  if [ -f "$comments" ] && command -v node >/dev/null; then
+    touched=()
+    while IFS= read -r p; do [ -n "$p" ] && touched+=("$p"); done < <(git diff HEAD --name-only; list_untracked)
+    if [ "${#touched[@]}" -gt 0 ]; then
+      while IFS= read -r p; do err "$p"; done < <(node "$comments" HEAD "${touched[@]}")
+    fi
+    while IFS= read -r p; do
+      case "$p" in *.md|*.rst|*.adoc) ;; *) continue ;; esac
+      if [ -f "$earlier" ] && ! cut -d' ' -f2- "$earlier" | grep -qxF -- "$p"; then
+        err "$p: document new since the repro was measured — if you wrote it, delete it; if not, ask the user"
+      else
+        err "$p: document of unknown origin — ask the user, never remove it yourself"
+      fi
+    done < <(list_untracked)
+  else
+    err "comments not checked: install the strict-core skill next to fix-root, and node"
+  fi
   [ "$changed" -le "$max_lines" ] || err "$changed changed non-test lines > --max-lines $max_lines — minimal fix only, note the rest as follow-up"
 fi
 
@@ -122,5 +121,6 @@ if [ "${#errors[@]}" -gt 0 ]; then
   printf 'FAIL: %s\n' "${errors[@]}" >&2
   exit 1
 fi
+if [ "$final" -eq 1 ]; then cat "$ledger"; rm -f "$ledger" "$earlier"; fi
 echo "PASS: ledger valid (track=$track, $n_hyp hypothesis(es), $n_confirmed confirmed$([ "$final" -eq 1 ] && echo ", diff in scope"))"
 exit 0

@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// svs — the svelte-strict gate. Every decision is an exit code, every step is
-// recorded in .svelte-strict/state.json by this script only (never by hand).
-// The gate machinery (state, baseline, scope, waivers, steps, finish, report)
-// lives in the strict-core skill; this file only adds the Svelte analysis.
-//
-//   0 pass · 1 fail or unverified · 2 usage/environment · 3 only pre-existing suite failures
-//
-// Commands: doctor [--install] · env [--json] · start <glob…> [--kind K] [--files <f…>] [--resume] · route <file…> [--full]
-//           verify <file…> [--json] · step <name> -- <cmd…> · waive <rule> <file> <reason…>
-//           shadcn <cmd> [args…] · legacy-report [dir…] · finish · docs sync|path [--dry-run]
-//           hook post-tool-use|stop · gen-references [--check]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -43,7 +32,6 @@ async function engine() {
   return import(pathToFileURL(path.join(TOOLING, 'engine.mjs')).href);
 }
 
-// ── env ──────────────────────────────────────────────────────────────────────
 const pkgVersion = (name) => readJSON(path.join(ROOT, 'node_modules', name, 'package.json'))?.version ?? null;
 function detectEnv() {
   const pkg = readJSON(path.join(ROOT, 'package.json'), {});
@@ -78,7 +66,6 @@ function detectEnv() {
   };
 }
 
-// ── commands ─────────────────────────────────────────────────────────────────
 function cmdDoctor(args) {
   const problems = [];
   const [major, minor] = process.versions.node.split('.').map(Number);
@@ -110,7 +97,6 @@ function cmdEnv(args = []) {
 }
 
 const REFERENCES = { svelte: 'references/svelte.md', legacy: 'references/svelte.md', test: 'references/svelte.md', kit: 'references/sveltekit.md', shadcn: 'references/shadcn.md' };
-// tag -> [file, heading prefix]; no heading = whole file. A renamed heading throws in printSections.
 const SECTIONS = {
   svelte: [['references/svelte.md', 'State decision table']],
   legacy: [['references/svelte.md', 'Legacy']],
@@ -166,7 +152,7 @@ async function cmdVerify(args) {
   const eng = await engine();
   for (const r of files) {
     if (!fs.existsSync(path.join(ROOT, r))) die(2, `svs verify: ${r} does not exist.`);
-    if (!inScope(task, r) && !waived('scope', r)) die(1, `svs verify: ${r} is outside the task scope (${task.scope.join(' ')}). Widen it with a new \`svs start\`, or ask the user for a \`scope\` waiver.`);
+    if (!inScope(task, r) && !waived('scope', r)) die(1, `svs verify: ${r} is outside the task scope (${task.scope.join(' ')}). Widen it with \`svs waive scope "<glob>" <reason>\`, which the user validates.`);
     if (!eng.LINTABLE.test(r)) die(2, `svs verify: ${r} is not a Svelte/JS/TS file.`);
   }
   const reachable = eng.serverReachable(env);
@@ -175,7 +161,7 @@ async function cmdVerify(args) {
   for (const r of files) {
     const abs = path.join(ROOT, r);
     const now = await eng.analyze(env, abs, fs.readFileSync(abs, 'utf8'), reachable);
-    const old = git(['show', `${task.baseline}:${r}`]);
+    const old = git(['show', `${task.baseline}:./${r}`]);
     const before = old == null ? [] : await eng.analyze(env, abs, old, reachable);
     const fresh = core.newFindings(now, before, (f) => `${f.rule}|${f.message}`);
     const preExisting = now.length - fresh.length;
@@ -202,7 +188,6 @@ async function cmdVerify(args) {
   return ok ? 0 : 1;
 }
 
-// ── shadcn wrapper ───────────────────────────────────────────────────────────
 function shadcnBin() {
   const pkgDir = path.join(TOOLING, 'node_modules', 'shadcn-svelte');
   const pkg = readJSON(path.join(pkgDir, 'package.json'));
@@ -248,7 +233,6 @@ async function cmdShadcn(args) {
   return 0;
 }
 
-// ── legacy report ────────────────────────────────────────────────────────────
 async function cmdLegacyReport(args) {
   const env = loadEnv();
   const eng = await engine();
@@ -273,7 +257,6 @@ async function cmdLegacyReport(args) {
   return 0;
 }
 
-// ── svelte-check with baseline ───────────────────────────────────────────────
 function svelteCheck(dir) {
   const bin = path.join(TOOLING, 'node_modules', 'svelte-check', 'bin', 'svelte-check');
   const r = spawnSync(process.execPath, [bin, '--workspace', dir, '--output', 'machine-verbose'], { cwd: dir, encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -284,12 +267,11 @@ function svelteCheck(dir) {
     try {
       const d = JSON.parse(line.slice(j));
       if (d.type === 'ERROR' || d.type === 'WARNING') diags.push({ file: posix(d.filename), code: String(d.code ?? ''), message: String(d.message).split('\n')[0], line: (d.start?.line ?? 0) + 1 });
-    } catch { /* not a diagnostic line */ }
+    } catch { }
   }
   return { diags, completed: /COMPLETED/.test(r.stdout ?? '') };
 }
 
-// ── finish ───────────────────────────────────────────────────────────────────
 async function cmdFinish() {
   const s = loadState();
   const task = openTask(s);
@@ -301,7 +283,6 @@ async function cmdFinish() {
   const uiEdited = Object.keys(s.shadcn).filter((f) => s.shadcn[f] !== fileHash(f) && !waived('ui-customization', f));
   checks.push({ name: 'ui-customizations', ok: uiEdited.length === 0, detail: uiEdited.map((f) => `${f} edited after shadcn wrote it: needs a validated \`ui-customization\` waiver`) });
 
-  // svelte-check: only NEW diagnostics block (D1), whole project, baseline worktree computed once
   if (!s.baselineSvelteCheck) {
     s.baselineSvelteCheck = core.withBaselineWorktree(task, (tmp) => {
       if (env.kit) spawnSync(process.execPath, [path.join(ROOT, 'node_modules', '@sveltejs', 'kit', 'svelte-kit.js'), 'sync'], { cwd: tmp, stdio: 'ignore' });
@@ -330,7 +311,6 @@ async function cmdFinish() {
   ]);
 }
 
-// ── docs snapshot ────────────────────────────────────────────────────────────
 function cmdDocs(args) {
   const [sub] = args;
   const env = loadEnv();
@@ -356,7 +336,6 @@ function cmdDocs(args) {
   return 0;
 }
 
-// ── references generated from rule meta ─────────────────────────────────────
 async function cmdGenReferences(args) {
   const { rules, checklist } = await import(pathToFileURL(path.join(TOOLING, 'plugin', 'index.js')).href);
   const { buildConfig } = await engine();
@@ -389,9 +368,7 @@ async function cmdGenReferences(args) {
   return 0;
 }
 
-// ── main ─────────────────────────────────────────────────────────────────────
 const [command, ...args] = process.argv.slice(2);
-// `start --files <f…>` = doctor + env + start + route in one call; without --files it is the plain start.
 async function cmdStart(args) {
   const files = core.takeList(args, '--files');
   if (!files.length) return core.cmdStart(args);

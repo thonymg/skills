@@ -1,10 +1,6 @@
-// Page recorder for what shoulder's /network and /console don't give: bodies,
-// WebSocket messages, error stacks. Send with: $S/js --data-binary @record.js
-// Lives until the page navigates or reloads. Headers are never recorded.
 if (window.__shl) return 'already recording: ' + window.__shl.length + ' entries';
 const log = (window.__shl = []);
 const cut = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v == null ? v : String(v));
-// ponytail: last 500 entries, 2000 chars each; raise if a session needs more.
 const add = (e) => { log.push({ t: new Date().toISOString().slice(11, 23), ...e }); if (log.length > 500) log.shift(); };
 
 const realFetch = window.fetch;
@@ -30,7 +26,6 @@ X.send = function (body) {
   return send.apply(this, arguments);
 };
 
-// Sockets already open are picked up at their next send().
 const W = WebSocket.prototype, wsSend = W.send, seen = new WeakSet();
 W.send = function (data) {
   if (!seen.has(this)) {

@@ -2,16 +2,16 @@
 
 ## Migrations (Go)
 
+In `migrations/1700000000_create_posts.go`, the first function is up and runs in a
+transaction; the second is down, the exact inverse of up (`migratedown`):
+
 ```go
-// migrations/1700000000_create_posts.go
 package migrations
 
 func init() {
     m.Register(func(app core.App) error {
-        // up — runs in a transaction
         return nil
     }, func(app core.App) error {
-        // down — the exact inverse of up (`migratedown`)
         return nil
     })
 }

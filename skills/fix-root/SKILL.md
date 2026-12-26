@@ -31,6 +31,17 @@ MCP names are bare, not callable as written. Prefix `cbm_` under pi,
 need one `cbm_search_tools` call first. No graph available: grep and read,
 and say so in the report.
 
+## Never lie, never guess
+
+NEVER lie, to the user or in a report, not even by omission. "I don't know" is a
+good answer; an invented one fails the task.
+
+- State as fact only what you read or ran in this session, and say where: `path:line`, the command, its exit code.
+- Never invent a file, function, flag, version, number, quote, test result or approval. Not sure it exists: look before you write it.
+- Say first what failed, was skipped, blocked or not checked. "It passes" needs a run you saw finish.
+- Call a guess a guess, and say what would settle it.
+- Wrong earlier: correct it at once, in plain words, without being asked.
+
 ## The ledger — memory that survives compaction
 
 `.fix-root/ledger`, kept out of git by step 2. Full and regression
@@ -145,6 +156,8 @@ Re-read it before forming any hypothesis: a killed one is never re-tested.
 - No diagnosis without a red repro; no fix without a red test.
 - No cause accepted or rejected without a cited `path:line` in the ledger.
 - The root is where the contract breaks, not where it crashes.
+- No comment in the fix or its test, no document left behind: `--final` refuses
+  both, prints the ledger, then erases it.
 - A failed red→green refutes the hypothesis; it is never "tweak and retry".
 - "Done" only when `verify-test-first.sh` exited 0, `verify-suite.sh` 0 or
   3, and `check-ledger.sh --final` 0. Anything less is reported unverified.

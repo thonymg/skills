@@ -16,12 +16,28 @@ Every check a script can decide is decided by `pbg`, never by you saying it is
 done. `pbg` writes `.pocketbase-go/state.json` itself; you never edit it.
 
 ```bash
-PBG="node <skill-dir>/scripts/pbg.mjs"   # <skill-dir> = folder of this SKILL.md
+PBG="node <skill-dir>/scripts/pbg.mjs"
 ```
+
+`<skill-dir>` is the folder of this SKILL.md.
 
 Exit codes decide: **0** pass · **1** fail or unverified · **2** usage/environment · **3** only pre-existing suite failures.
 
+## Never lie, never guess
+
+NEVER lie, to the user or in a report, not even by omission. "I don't know" is a
+good answer; an invented one fails the task.
+
+- State as fact only what you read or ran in this session, and say where: `path:line`, the command, its exit code.
+- Never invent a file, function, flag, version, number, quote, test result or approval. Not sure it exists: look before you write it.
+- Say first what failed, was skipped, blocked or not checked. "It passes" needs a run you saw finish.
+- Call a guess a guess, and say what would settle it.
+- Wrong earlier: correct it at once, in plain words, without being asked.
+
 ## Workflow (in this order, no step skipped)
+
+Inside a `done-gate` task, `gate start` has run step 1 and `gate finish` runs step 6:
+do steps 2 to 5 only.
 
 1. **Start** — `$PBG start "<glob>" … --kind bug|feature|migration|refactor --files <files you will touch>`. One call: checks Go, git and the sibling skills (exit 2 → install what it names), reads the version from `go.mod` (framework) or `./pocketbase` / `.pocketbase-version` (standalone) — never assume a version or a module path: v0.41 moved the module to `ganigeorgiev.com/pocketbase/pocketbase`, v0.42 needs Go 1.27 — takes the baseline (only findings the change ADDS block; existing ones are listed, never hidden), and prints the reference sections and checklist for those files. Read nothing else from `references/` unless it says so. `$PBG doctor`, `env [--json]`, `route <files> [--full]` stay available for diagnosis.
 2. **Bug?** Follow the **fix-root** skill. For an access bug the failing test is a row of `pb-access.json` (`$PBG access` red → fix the rule → green). New logic (`--kind feature`): failing test first, recorded with
@@ -29,7 +45,8 @@ Exit codes decide: **0** pass · **1** fail or unverified · **2** usage/environ
 3. **Write the code.** Schema changes go through migrations (each with a real `down`). Every collection with non-null API rules is specified in `pb-access.json` (see [references/schema.md](references/schema.md)); `$PBG access --init` writes a skeleton whose `"?"` you replace with the intended statuses — never with what the code currently returns.
 4. **Verify** — `$PBG verify <every touched .go file>`. Fix every `GATE` line (each rule's fix is printed once; `more: K — … --rule X` shows hidden ones). After 3 failing passes `pbg` says STOP: ask the user, then `$PBG start --resume`.
 5. **Suite** — `$PBG step suite -- bash <fix-root-dir>/scripts/verify-suite.sh "go test ./..." -- <files…>`.
-6. **Finish** — `$PBG finish`: scope, every changed `.go` verified on its current content, build, pbcheck + staticcheck on the whole project (new findings), gofmt, no new suppression (`//nolint`, `//lint:ignore`, `#nosec`) or linter-config change without a validated waiver, naming-convention, then an ephemeral PocketBase built from the project: schema rules (new findings), the full access matrix and its coverage, `migrate up → down → up` identical, unchanged expectations in `pb-access.json` unless waived. It writes `.pocketbase-go/report.md`; give the user its result.
+6. **Finish** — `$PBG finish`: scope, every changed `.go` verified on its current content, build, pbcheck + staticcheck on the whole project (new findings), gofmt, no new suppression (`//nolint`, `//lint:ignore`, `#nosec`) or linter-config change without a validated waiver, naming-convention, then an ephemeral PocketBase built from the project: schema rules (new findings), the full access matrix and its coverage, `migrate up → down → up` identical, unchanged expectations in `pb-access.json` unless waived. It prints every gate; give the user its result. `.pocketbase-go/report.md` holds the details of a failure.
+7. **No comment, no leftover document** — `finish` refuses both, and erases its own report once it passes. A name, a smaller function or a test says it.
 
 A finding you believe is wrong: propose `$PBG waive <rule> <target> <reason>` — written `validé: non`; only the user turns it into `oui`. Changing an existing expectation of `pb-access.json` is a spec change: it needs an `access-spec` waiver from the user.
 

@@ -40,12 +40,16 @@ d'usages.
 ```bash
 ./lint.sh <fichier-ou-dossier>... [--since REF] [--json] [--only CHECK] [--summary] [--no-color]
 
-./lint.sh src/user-service.ts            # un seul fichier (usage typique de l'agent)
-./lint.sh src/user-service.ts --since HEAD  # seulement ce que la modif a introduit
-./lint.sh .                              # tout le projet
-./lint.sh . --only prefixes              # un seul check
-./lint.sh . --json                       # sortie machine : compteurs + findings détaillés
+./lint.sh src/user-service.ts
+./lint.sh src/user-service.ts --since HEAD
+./lint.sh .
+./lint.sh . --only prefixes
+./lint.sh . --json
 ```
+
+Dans l'ordre : un seul fichier (usage typique de l'agent), seulement ce que la
+modif a introduit, tout le projet, un seul check, sortie machine (compteurs et
+findings détaillés).
 
 **Exit code** : `0` si aucune erreur, `1` sinon → intégrable en pre-commit ou CI.
 `2` si l'usage est invalide (cible introuvable, `--only` inconnu, baseline illisible) :

@@ -1,0 +1,61 @@
+{
+  "architecture": {
+    "modules": {
+      "done-gate": {
+        "files": "skills/done-gate/**",
+        "uses": [
+          "strict-core"
+        ]
+      },
+      "fix-root": {
+        "files": "skills/fix-root/**",
+        "uses": []
+      },
+      "naming-convention": {
+        "files": "skills/naming-convention/**",
+        "uses": []
+      },
+      "pocketbase-go": {
+        "files": "skills/pocketbase-go/**",
+        "uses": [
+          "strict-core"
+        ]
+      },
+      "shoulder": {
+        "files": "skills/shoulder/**",
+        "uses": []
+      },
+      "strict-core": {
+        "files": "skills/strict-core/**",
+        "uses": []
+      },
+      "svelte-strict": {
+        "files": "skills/svelte-strict/**",
+        "uses": [
+          "strict-core"
+        ]
+      }
+    },
+    "source": "skills/**"
+  },
+  "checks": [
+    {
+      "files": [],
+      "id": "gate-suite",
+      "run": "bash tests/run-done-gate-tests.sh",
+      "says": "les portes existantes de done-gate marchent toujours"
+    },
+    {
+      "files": [],
+      "id": "skills-static",
+      "run": "python3 tests/check-skills.py",
+      "says": "les skills restent bien formés"
+    },
+    {
+      "files": [],
+      "id": "honesty",
+      "run": "node --test skills/strict-core/lib/core.test.mjs",
+      "says": "every skill carries the same rule: never lie, never guess; the gates never blame or hide wrongly"
+    }
+  ]
+}

@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-# Measures how often a repro reproduces the bug, so the triage criterion
-# "intermittent" is a number, not an impression — and so --repeat for
-# bisect-run.sh / verify-test-first.sh is computed, not guessed.
-#
-# Usage:
-#   measure-repro.sh [-n RUNS] -- <repro-cmd>
-#
-# <repro-cmd>: same polarity as a test — exit 0 when the behavior is CORRECT,
-# non-zero when the bug is present. Several words (argv) or one shell string.
-#
-# Prints `reproduced k/n` and the recommended --repeat: the smallest N with
-# (1 - rate)^N < 1%, i.e. N runs that all pass leave under 1% chance the bug
-# was simply missed.
-#
-# Exit codes: 0 = reproduced every run (deterministic), 3 = intermittent
-# (escalate to the full track, use the printed --repeat), 1 = never
-# reproduced (no repro yet — don't diagnose), 2 = usage error.
 set -u
 
 die() { echo "measure-repro: $*" >&2; exit 2; }
@@ -30,6 +13,15 @@ done
 case "$runs" in (*[!0-9]*|""|0) die "-n takes a positive integer" ;; esac
 [ "$#" -ge 1 ] || die "no repro command given after --"
 if [ "$#" -eq 1 ]; then cmd="$1"; else cmd="$(printf '%q ' "$@")"; fi
+
+root="$(git rev-parse --show-toplevel 2>/dev/null)"
+if [ -n "$root" ] && [ ! -e "$root/.fix-root/untracked" ]; then
+  mkdir -p "$root/.fix-root"
+  echo '*' > "$root/.fix-root/.gitignore"
+  ( cd "$root" && git ls-files --others --exclude-standard | grep -v '^\.fix-root/' | while IFS= read -r p; do
+      case "$cmd" in *"$p"*) echo "repro $p" ;; *) echo "$(git hash-object -- "$p" 2>/dev/null) $p" ;; esac
+    done ) > "$root/.fix-root/untracked"
+fi
 
 log="$(mktemp)"; trap 'rm -f "$log"' EXIT
 k=0

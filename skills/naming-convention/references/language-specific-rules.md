@@ -24,19 +24,15 @@ All rules use ONLY approved prefixes and suffixes from the master vocabulary in 
 
 ### TypeScript Specifics
 ```typescript
-// Types — approved suffix pair
-type UserId = string                        // Entity + Id
-type OrderStatus = 'pending' | 'active'    // Entity + Status
+type UserId = string
+type OrderStatus = 'pending' | 'active'
 
-// Interfaces — Entity + Infra Suffix
 interface UserRepository { }
 interface PaymentGateway { }
 
-// Generics — single uppercase or descriptive approved suffix
 function getById<TEntity>(id: string): TEntity
 function mapList<TInput, TOutput>(list: TInput[]): TOutput[]
 
-// DTO pattern
 interface CreateOrderDTO {
   userId: string
   items: Item[]
@@ -70,12 +66,10 @@ interface UpdateUserNameDTO {
 from typing import Optional, List
 from dataclasses import dataclass
 
-# Type hints use approved entity suffixes
 def get_user(user_id: str) -> Optional[User]: ...
 def fetch_order_list() -> List[Order]: ...
 def is_email_valid(email: str) -> bool: ...
 
-# Dataclass — PascalCase, fields use approved suffixes
 @dataclass
 class UserDTO:
     user_id: str
@@ -83,7 +77,6 @@ class UserDTO:
     is_active: bool = True
     total_order_count: int = 0
 
-# Enum — PascalCase + approved Entity + Enum suffix
 from enum import Enum
 class OrderStatusEnum(Enum):
     PENDING = "pending"
@@ -125,20 +118,16 @@ class OrderStatusEnum(Enum):
 ### Ruby Specifics
 
 ```ruby
-# Prédicat : le `?` remplace le préfixe verify
 def active?
   status == "active"
 end
 
-# Bang : même préfixe, `!` = version qui lève
 def save_order!
   raise OrderError unless save_order
 end
 
-# Service Rails — un use-case par classe
 class ProcessOrderPaymentService
   def call(order_id:)
-    # …
   end
 end
 ```
@@ -157,7 +146,6 @@ end
 
 ### Kotlin Specifics
 ```kotlin
-// Data classes — PascalCase with approved attribute suffixes
 data class UserDTO(
     val userId: String,
     val userName: String,
@@ -165,14 +153,12 @@ data class UserDTO(
     val totalOrderCount: Int = 0
 )
 
-// Sealed classes for states — Entity + State/Result suffix
 sealed class OrderResult {
     data class Success(val order: Order) : OrderResult()
     data class Error(val errorMessage: String) : OrderResult()
     object Loading : OrderResult()
 }
 
-// Extension functions — approved prefix + entity suffix
 fun String.toSlug(): String = this.lowercase().replace(" ", "-")
 fun User.isAdminUser(): Boolean = this.role == UserRoleEnum.ADMIN
 fun Order.calculateTotal(): Double = items.sumOf { it.totalAmount }
@@ -194,7 +180,6 @@ fun Order.calculateTotal(): Double = items.sumOf { it.totalAmount }
 
 ### Flutter State Management
 ```dart
-// BLoC — Event + Event suffix, State + State suffix
 abstract class OrderEvent {}
 class FetchOrderListEvent extends OrderEvent { }
 class UpdateOrderStatusEvent extends OrderEvent {
@@ -211,11 +196,9 @@ class OrderErrorState extends OrderState {
   final String errorMessage;
 }
 
-// Cubit — Entity + Cubit suffix
 class UserCubit extends Cubit<UserState> { }
 class CartCubit extends Cubit<CartState> { }
 
-// Provider — Entity + Notifier suffix
 class CartNotifier extends ChangeNotifier { }
 class UserNotifier extends ChangeNotifier { }
 ```
@@ -253,30 +236,29 @@ class UserNotifier extends ChangeNotifier { }
 | SCSS Mixins | kebab-case | `[action]-[entity/attribute]` | `@mixin flex-center`, `@mixin truncate-text` |
 
 ```scss
-// ✅ Full example using approved vocabulary
 $primary-color: #3B82F6;
 $border-radius-md: 8px;
 
 .user-card {
   border-radius: $border-radius-md;
 
-  &__avatar {          // Attribute Suffix: avatar
+  &__avatar {
     width: 48px;
   }
 
-  &__user-name {       // Attribute Suffix: user-name
+  &__user-name {
     color: $primary-color;
   }
 
-  &__order-count {     // Attribute Suffix: order-count
+  &__order-count {
     font-weight: bold;
   }
 
-  &--active {          // Status Modifier: active
+  &--active {
     border: 2px solid $primary-color;
   }
 
-  &--loading {         // State Modifier: loading
+  &--loading {
     opacity: 0.5;
   }
 }

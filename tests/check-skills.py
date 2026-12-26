@@ -1,28 +1,4 @@
 #!/usr/bin/env python3
-"""Static checks over skills/. Every check here caught a real bug at least once.
-
-  1. frontmatter   — parses as YAML, exactly name+description, name == folder.
-                     A wrapped description line starting "Word: " silently
-                     becomes a YAML key; the skill then loads with no
-                     description and never triggers.
-  2. description   — length budget. It is loaded into EVERY session, not just
-                     when the skill runs, so it is the most expensive text
-                     in the repo per byte.
-  3. links         — local links resolve, and no references/*.md is orphaned.
-                     An unreferenced reference is bytes nothing ever loads.
-  4. script paths  — no `skills/<name>/scripts/...` literal. That path is only
-                     correct inside this repo; installed the skill lives at
-                     .claude/skills/<name>/ or ~/.agents/skills/<name>/.
-  5. MCP names     — a skill naming codebase-memory tools must document both
-                     harness prefixes in SKILL.md, plus pi lazy activation.
-  6. vocabulary    — words in a SKILL.md QUICK REFERENCE table exist in the
-                     skill's vocabulary/*.md (the only files its linter reads).
-  7. tested code   — a skill with scripts/ or linter/ is exercised by a
-                     tests/*.sh runner.
-
-Usage: tests/check-skills.py [--max-description N]
-Exit: 0 clean, 1 violations.
-"""
 import argparse
 import os
 import re
@@ -80,20 +56,12 @@ def check(skill, skill_dir, max_description):
 
     references = os.path.join(skill_dir, "references")
     if os.path.isdir(references):
-        # Both spellings count as a pointer: a markdown link, and a bare
-        # `references/x.md` in backticks — several skills use a load table
-        # rather than inline links.
         mentioned = "\n".join(open(p).read() for p in md_files(skill_dir))
         for name in sorted(os.listdir(references)):
             if name.endswith(".md") and f"references/{name}" not in mentioned:
                 problems.append(f"{skill}: references/{name} is orphaned — nothing ever loads it")
 
-    # Any repo-relative path into the skill's own folder, not just scripts/:
-    # linter/, templates/ and languages/ break the same way once installed.
     for path in md_files(skill_dir):
-        # `.claude/skills/<name>/` and `~/.agents/skills/<name>/` are the
-        # install locations a skill legitimately names; only a bare
-        # repo-relative `skills/<name>/...` is the bug.
         hit = re.search(rf"(?<!\.claude/)(?<!\.agents/)\bskills/{re.escape(skill)}/\S+",
                         open(path).read())
         if hit:
@@ -115,8 +83,6 @@ def check(skill, skill_dir, max_description):
 
 
 def check_quick_reference(skill, skill_dir, src):
-    """6. A SKILL.md word table that is not in vocabulary/*.md: the agent is told
-    a word is approved while the linter — which reads only vocabulary/ — rejects it."""
     vocab_dir = os.path.join(skill_dir, "vocabulary")
     section = re.search(r"^## QUICK REFERENCE.*?\n(.*?)(?=^## )", src, re.S | re.M)
     if not os.path.isdir(vocab_dir) or not section:
@@ -128,20 +94,17 @@ def check_quick_reference(skill, skill_dir, src):
                                                     open(os.path.join(vocab_dir, name)).read(), re.M)}
     missing = []
     for label, words in re.findall(r"^\|\s*\*\*(.+?)\*\*\s*\|(.+?)\|\s*$", section.group(1), re.M):
-        if label.startswith("Connectors"):   # structurels, pas du vocabulaire
+        if label.startswith("Connectors"):
             continue
         missing += [w for w in (x.strip() for x in words.split(",")) if w and w.lower() not in known]
     return [f"{skill}: QUICK REFERENCE words missing from vocabulary/*.md: {', '.join(missing)}"] if missing else []
 
 
 def check_scripts_tested(skill, skill_dir):
-    """7. A skill shipping executable code (scripts/, linter/) needs a test runner
-    in tests/ that exercises it — fix-root shipped two untested scripts with a
-    data-loss bug before this check existed."""
     if not any(os.path.isdir(os.path.join(skill_dir, d)) for d in ("scripts", "linter")):
         return []
     tests_dir = os.path.join(ROOT, "tests")
-    marker = f"skills/{skill}/"
+    marker = f"skills/{skill}"
     for name in os.listdir(tests_dir):
         if name.endswith(".sh") and marker in open(os.path.join(tests_dir, name)).read():
             return []

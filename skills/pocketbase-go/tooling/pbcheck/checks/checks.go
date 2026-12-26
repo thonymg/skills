@@ -1,9 +1,3 @@
-// Package checks holds the pocketbase-go analyzers. Each one mechanizes a rule
-// from the PocketBase docs or a verified community rule; packages are
-// matched by path suffix so github.com (<= v0.40) and ganigeorgiev.com
-// (>= v0.41) module paths are both covered.
-//
-// Class (used by pbg): every analyzer is a gate except those listed in Review.
 package checks
 
 import (
@@ -20,18 +14,13 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 )
 
-// All analyzers, in catalog order.
 var All = []*analysis.Analyzer{
 	HookNext, AppScope, FilterBind, RoutePath, FSClose, MigrateDown,
 	AutoMigrate, CronID, ErrIgnored, MailerSender, SettingsCache, RouteAuth,
 }
 
-// Review lists analyzers whose findings are reported but never block.
 var Review = map[string]bool{"routeauth": true}
 
-// ── helpers ──────────────────────────────────────────────────────────────────
-
-// pkgIs reports whether p is pocketbase/pocketbase[/sub] on any host.
 func pkgIs(p *types.Package, sub string) bool {
 	if p == nil {
 		return false
@@ -59,7 +48,6 @@ func deref(t types.Type) types.Type {
 	return t
 }
 
-// isAppType: core.App, *core.BaseApp or *pocketbase.PocketBase.
 func isAppType(t types.Type) bool {
 	n, ok := deref(t).(*types.Named)
 	if !ok {
@@ -70,8 +58,6 @@ func isAppType(t types.Type) bool {
 		o.Name() == "PocketBase" && pkgIs(o.Pkg(), "")
 }
 
-// eventParam returns the first parameter of fn when it is a *core.<Event> that
-// carries an App field (hook and route handlers), else nil.
 func eventParam(info *types.Info, fn *ast.FuncType) *types.Var {
 	if fn.Params == nil || len(fn.Params.List) == 0 || len(fn.Params.List[0].Names) == 0 {
 		return nil
@@ -136,7 +122,6 @@ func newAnalyzer(name, doc string, fn func(*analysis.Pass)) *analysis.Analyzer {
 	}
 }
 
-// funcBody resolves a handler expression (func literal or same-package func) to its type and body.
 func funcBody(pass *analysis.Pass, e ast.Expr) (*ast.FuncType, *ast.BlockStmt) {
 	switch h := e.(type) {
 	case *ast.FuncLit:
@@ -153,8 +138,6 @@ func funcBody(pass *analysis.Pass, e ast.Expr) (*ast.FuncType, *ast.BlockStmt) {
 	}
 	return nil, nil
 }
-
-// ── hooknext ─────────────────────────────────────────────────────────────────
 
 var HookNext = newAnalyzer("hooknext",
 	"hook and middleware handlers must call e.Next() and propagate its error",
@@ -227,8 +210,6 @@ func isNextCall(pass *analysis.Pass, c *ast.CallExpr, param types.Object) bool {
 	return ok && pass.TypesInfo.Uses[id] == param
 }
 
-// ── appscope ─────────────────────────────────────────────────────────────────
-
 var AppScope = newAnalyzer("appscope",
 	"inside RunInTransaction use txApp; inside hook/route handlers use e.App, never a captured app",
 	func(pass *analysis.Pass) {
@@ -272,8 +253,6 @@ func isTxCallback(pass *analysis.Pass, lit *ast.FuncLit, stack []ast.Node) bool 
 	return fn != nil && fn.Name() == "RunInTransaction" && pkgIs(fn.Pkg(), "core")
 }
 
-// ── filterbind ───────────────────────────────────────────────────────────────
-
 var filterArg = map[string]int{"FindFirstRecordByFilter": 1, "FindRecordsByFilter": 1, "NewExp": 0, "NewQuery": 0}
 
 var FilterBind = newAnalyzer("filterbind",
@@ -294,8 +273,6 @@ var FilterBind = newAnalyzer("filterbind",
 			}
 		})
 	})
-
-// ── routepath ────────────────────────────────────────────────────────────────
 
 var (
 	colonParam = regexp.MustCompile(`/:[A-Za-z_]`)
@@ -328,8 +305,6 @@ var RoutePath = newAnalyzer("routepath",
 			}
 		})
 	})
-
-// ── fsclose ──────────────────────────────────────────────────────────────────
 
 var closers = map[string]bool{"NewFilesystem": true, "NewBackupsFilesystem": true, "GetReader": true}
 
@@ -381,8 +356,6 @@ var FSClose = newAnalyzer("fsclose",
 		})
 	})
 
-// ── migratedown ──────────────────────────────────────────────────────────────
-
 var MigrateDown = newAnalyzer("migratedown",
 	"every migration registers a down function (reversibility is verified by pbg migrate-check)",
 	func(pass *analysis.Pass) {
@@ -397,8 +370,6 @@ var MigrateDown = newAnalyzer("migratedown",
 			}
 		})
 	})
-
-// ── automigrate ──────────────────────────────────────────────────────────────
 
 var AutoMigrate = newAnalyzer("automigrate",
 	"Automigrate is enabled only under `go run` (osutils.IsProbablyGoRun), never hard-coded",
@@ -437,8 +408,6 @@ var AutoMigrate = newAnalyzer("automigrate",
 		})
 	})
 
-// ── cronid ───────────────────────────────────────────────────────────────────
-
 var CronID = newAnalyzer("cronid",
 	"cron jobs have a stable constant id that does not use the reserved __pb prefix",
 	func(pass *analysis.Pass) {
@@ -457,8 +426,6 @@ var CronID = newAnalyzer("cronid",
 			}
 		})
 	})
-
-// ── errignored ───────────────────────────────────────────────────────────────
 
 var ErrIgnored = newAnalyzer("errignored",
 	"errors returned by PocketBase APIs are never discarded",
@@ -493,8 +460,6 @@ var ErrIgnored = newAnalyzer("errignored",
 		})
 	})
 
-// ── mailersender ─────────────────────────────────────────────────────────────
-
 var MailerSender = newAnalyzer("mailersender",
 	"mail senders come from app.Settings().Meta at send time, never a literal",
 	func(pass *analysis.Pass) {
@@ -523,8 +488,6 @@ var MailerSender = newAnalyzer("mailersender",
 			}
 		})
 	})
-
-// ── settingscache ────────────────────────────────────────────────────────────
 
 var SettingsCache = newAnalyzer("settingscache",
 	"app.Settings() is read at call time, never cached in a package variable",
@@ -558,8 +521,6 @@ var SettingsCache = newAnalyzer("settingscache",
 			}
 		})
 	})
-
-// ── routeauth (review) ───────────────────────────────────────────────────────
 
 var routeMethods = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "Any": true}
 
@@ -604,7 +565,6 @@ var RouteAuth = newAnalyzer("routeauth",
 					return
 				}
 			}
-			// route(...).Bind(apis.Require…())
 			if len(stack) >= 3 {
 				if sel, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && sel.Sel.Name == "Bind" {
 					if outer, ok := stack[len(stack)-3].(*ast.CallExpr); ok {

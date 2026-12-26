@@ -1,15 +1,5 @@
 #!/usr/bin/env bash
-# run-linter-tests.sh — Tests de non-régression du linter naming-convention.
-#
-# Exécute chaque check sur les fixtures et compare les compteurs (errors/warnings)
-# à tests/expected.json. Chaque check doit émettre une ligne machine-parsable :
-#   RESULT:<check>:errors=<n>:warnings=<m>
-# Un check qui crashe ou n'émet pas de ligne RESULT = FAIL.
-#
-# Usage: tests/run-linter-tests.sh
-# Exit : 0 si tout correspond, 1 sinon.
-
-set -uo pipefail  # pas de -e : un check qui crashe doit produire un FAIL, pas un abort
+set -uo pipefail
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LINTER_DIR="$TESTS_DIR/../skills/naming-convention/linter"
@@ -18,7 +8,6 @@ EXPECTED_FILE="$TESTS_DIR/expected.json"
 PASS=0
 FAIL=0
 
-# Aplatis expected.json en lignes "fixture check errors warnings"
 EXPECTED=$(python3 - "$EXPECTED_FILE" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
@@ -84,16 +73,10 @@ bash "$LINTER_DIR/lint.sh" "$TESTS_DIR/fixtures/custom-vocab" --no-color >/dev/n
 rc=$?
 if [[ $rc -eq 0 ]]; then report PASS "custom-vocab" "lint.sh" "exit=0"; else report FAIL "custom-vocab" "lint.sh" "attendu exit=0, obtenu exit=$rc"; fi
 
-# Corpus réaliste : vrai code React/TS/Python conforme à la convention.
-# DOIT sortir 0 erreur — c'est le test anti-faux-positifs. Sans lui, rien
-# n'empêche le bruit de revenir à la prochaine modification de regex.
 bash "$LINTER_DIR/lint.sh" "$TESTS_DIR/fixtures/realistic" --no-color >/dev/null 2>&1
 rc=$?
 if [[ $rc -eq 0 ]]; then report PASS "realistic" "lint.sh" "exit=0"; else report FAIL "realistic" "lint.sh" "attendu exit=0, obtenu exit=$rc"; fi
 
-# Noms imposés par les frameworks (Rails, Python, Next, Vue) et exemples ✅ du
-# SKILL.md : 0 erreur, sinon le linter pousse l'agent à casser du code ou
-# contredit la doc.
 for fx in framework skill-examples; do
   bash "$LINTER_DIR/lint.sh" "$TESTS_DIR/fixtures/$fx" --no-color >/dev/null 2>&1
   rc=$?
@@ -102,8 +85,6 @@ done
 
 echo ""
 echo "── Tests linter : liste exacte des findings ────────────────"
-# Les compteurs ne voient pas un faux positif qui en remplace un autre ; la
-# liste règle|fichier|ligne|nom, si.
 for expected_list in "$TESTS_DIR"/expected-findings/*.txt; do
   fx="$(basename "$expected_list" .txt)"
   got=$(bash "$LINTER_DIR/lint.sh" "$TESTS_DIR/fixtures/$fx" --json 2>/dev/null | python3 -c '
@@ -172,11 +153,7 @@ rm -rf "$GO_DIR"
 
 echo ""
 echo "── Test de non-régression : architecture (une passe par fichier, jamais par ligne) ──"
-# Le gain mesuré (7 min → 0,07 s) vient à ~98 % de ce principe, pas du langage
-# (voir nc-lint.pl, en-tête). Deux gardes pour qu'il ne régresse pas en silence :
 
-# ① Aucun sous-processus dans le moteur — un system()/qx()/open pipé réintroduit
-# exactement le défaut de l'ancien moteur bash (un fork par ligne x par check).
 NC_LINT="$LINTER_DIR/nc-lint.pl"
 if grep -nE '\bsystem[[:space:]]*\(|\bqx[[:space:]]*[/{(!'"'"'"]|open[[:space:]]*\([^)]*\|' "$NC_LINT" >/dev/null; then
   report FAIL "nc-lint.pl" "no-subprocess" "system()/qx()/open pipé détecté — architecture single-process cassée"
@@ -184,10 +161,6 @@ else
   report PASS "nc-lint.pl" "no-subprocess" "aucun sous-processus dans le moteur"
 fi
 
-# ② Seuil de perf sur un corpus synthétique (200 copies d'une fixture réelle,
-# ~2400 lignes) — assez large pour ne pas flaker sur une machine chargée, assez
-# serré pour attraper un retour à l'architecture par-ligne (qui mettait
-# largement plus d'une minute sur un ordre de grandeur comparable).
 PERF_DIR="$(mktemp -d)"
 trap 'rm -rf "$PERF_DIR"' EXIT
 for i in $(seq 1 200); do cp "$TESTS_DIR/fixtures/realistic/order-service.ts" "$PERF_DIR/order-service-$i.ts"; done

@@ -10,6 +10,17 @@ description: Structured naming convention system for code identifiers.
 
 # Naming Convention
 
+## Never lie, never guess
+
+NEVER lie, to the user or in a report, not even by omission. "I don't know" is a
+good answer; an invented one fails the task.
+
+- State as fact only what you read or ran in this session, and say where: `path:line`, the command, its exit code.
+- Never invent a file, function, flag, version, number, quote, test result or approval. Not sure it exists: look before you write it.
+- Say first what failed, was skipped, blocked or not checked. "It passes" needs a run you saw finish.
+- Call a guess a guess, and say what would settle it.
+- Wrong earlier: correct it at once, in plain words, without being asked.
+
 ## QUICK REFERENCE — approved vocabulary (flat list)
 
 For simple naming, use this table directly. Load the `vocabulary/` files only in
@@ -95,6 +106,8 @@ the existing files rather than introducing a second convention.
 ---
 
 ## VALIDATION PROTOCOL — run on every name before delivering it
+
+A name that needs an explanation is the wrong name: never add a comment to explain it, rename.
 
 Decompose the identifier into tokens. Verify each token against the vocabulary.
 

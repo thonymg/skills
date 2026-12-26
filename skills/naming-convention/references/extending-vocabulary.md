@@ -11,19 +11,14 @@ Words count only for the section they sit under: a custom entity is not a valid 
 ## Add a word
 
 ```bash
-# Add a prefix
 claude "Add the prefix 'publish' (WRITE category) to vocabulary/custom.md: make a draft entity publicly visible"
 
-# Add an entity suffix
 claude "Add the entity suffix 'Appointment' to vocabulary/custom.md: a scheduled meeting between a user and a provider"
 
-# Add an attribute suffix
 claude "Add the attribute suffix 'Dosage' to vocabulary/custom.md: the prescribed amount of a medication"
 
-# Add an infrastructure suffix
 claude "Add the infrastructure suffix 'UseCase' to vocabulary/custom.md: a single application use case (Clean Architecture)"
 
-# Add a UI suffix
 claude "Add the UI suffix 'Chip' to vocabulary/custom.md: a compact interactive tag or filter element"
 ```
 
@@ -39,13 +34,10 @@ claude "Add these entity suffixes to vocabulary/custom.md:
 ## Review, remove, audit
 
 ```bash
-# Show all custom words
 claude "Show me everything in vocabulary/custom.md"
 
-# Remove a word
 claude "Remove the entity suffix 'Appointment' from vocabulary/custom.md"
 
-# Audit a file against the vocabulary
 claude "Audit src/services/user-service.ts against the naming convention vocabulary"
 ```
 

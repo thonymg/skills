@@ -1,6 +1,3 @@
-// Analysis engine used by scripts/svs.mjs: one ESLint config (plugin officiel +
-// svelte-strict + restricted-*), the PROJECT's Svelte compiler, and the
-// server-reachability graph. Pure functions of (env, file, code).
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -13,10 +10,8 @@ import { isServerOnly } from './plugin/util.js';
 
 export { strictRules, checklist };
 
-// ── versions ─────────────────────────────────────────────────────────────────
 const parse = (v) => (String(v).match(/\d+/g) ?? []).slice(0, 3).map(Number).concat([0, 0, 0]).slice(0, 3);
 const cmp = (a, b) => { const x = parse(a), y = parse(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
-/** `satisfies('5.30.1', '>=5.29.0 <6.0.0')`. A missing version never satisfies. */
 export function satisfies(version, range) {
   if (!version) return false;
   return range.trim().split(/\s+/).every((c) => {
@@ -26,7 +21,6 @@ export function satisfies(version, range) {
   });
 }
 
-/** Is a svelte-strict rule active for this project (needs + since)? */
 export function ruleActive(meta, env) {
   const d = meta.docs;
   if (d.needs === 'kit' && !env.kit) return false;
@@ -37,7 +31,6 @@ export function ruleActive(meta, env) {
   return true;
 }
 
-// ── ESLint config ────────────────────────────────────────────────────────────
 const SERVER_GLOBS = (kitMajor) => ['**/*.server.*', '**/+server.*', '**/*.remote.*', kitMajor >= 3 ? '**/server/**' : 'src/lib/server/**'];
 
 export function buildConfig(env, serverReachable = []) {
@@ -50,8 +43,8 @@ export function buildConfig(env, serverReachable = []) {
     svelteRules[k] = level === 'off' || level === 0 ? 'off' : Array.isArray(v) ? ['error', ...v.slice(1)] : 'error';
   }
   Object.assign(svelteRules, {
-    'svelte/valid-compile': 'off', // the project's own compiler runs instead (engine.compileFindings)
-    'svelte/prefer-class-directive': 'off', // contradicts Svelte 5 guidance: clsx arrays/objects over class:
+    'svelte/valid-compile': 'off',
+    'svelte/prefer-class-directive': 'off',
     'svelte/no-at-debug-tags': 'error',
     'svelte/no-inspect': 'error',
     'svelte/no-target-blank': 'error',
@@ -115,7 +108,6 @@ export function buildConfig(env, serverReachable = []) {
   ];
 }
 
-// ── analysis ─────────────────────────────────────────────────────────────────
 export const LINTABLE = /\.(svelte|[cm]?[jt]s)$/;
 const linters = new Map();
 
@@ -133,7 +125,6 @@ function compiler(env) {
   return projectCompiler;
 }
 
-/** Warnings/errors of the project's own Svelte compiler. */
 export function compileFindings(env, abs, code) {
   const isComponent = abs.endsWith('.svelte');
   const isModule = /\.svelte\.[jt]s$/.test(abs);
@@ -152,7 +143,6 @@ export function compileFindings(env, abs, code) {
   }
 }
 
-/** All findings for one file content, sorted. `abs` decides which rules apply. */
 export async function analyze(env, abs, code, reachable = []) {
   const rel = path.relative(env.root, abs).split(path.sep).join('/');
   const out = compileFindings(env, abs, code);
@@ -164,7 +154,6 @@ export async function analyze(env, abs, code, reachable = []) {
     .sort((a, b) => a.line - b.line || a.column - b.column || a.rule.localeCompare(b.rule) || a.message.localeCompare(b.message));
 }
 
-// ── server reachability ──────────────────────────────────────────────────────
 const SKIP_DIRS = new Set(['node_modules', '.svelte-kit', '.git', 'build', 'dist', '.svelte-strict']);
 export function sourceFiles(dir) {
   const out = [];
@@ -192,7 +181,6 @@ function resolveImport(env, fromFile, spec) {
   return null;
 }
 
-/** Absolute paths of every source file reachable from a server-only entry point. */
 export function serverReachable(env) {
   if (!env.kit) return [];
   const kitMajor = parse(env.kit)[0];

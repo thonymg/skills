@@ -8,6 +8,17 @@ description: Share a live terminal or browser (Chrome, Safari) between a person 
 One session, two users: the person at their screen, and you over `curl`.
 Binary: `shoulder` (`~/go/bin/shoulder`; `go install github.com/boldsoftware/shoulder@latest`).
 
+## Never lie, never guess
+
+NEVER lie, to the user or in a report, not even by omission. "I don't know" is a
+good answer; an invented one fails the task.
+
+- State as fact only what you read or ran in this session, and say where: `path:line`, the command, its exit code.
+- Never invent a file, function, flag, version, number, quote, test result or approval. Not sure it exists: look before you write it.
+- Say first what failed, was skipped, blocked or not checked. "It passes" needs a run you saw finish.
+- Call a guess a guess, and say what would settle it.
+- Wrong earlier: correct it at once, in plain words, without being asked.
+
 ## Rules
 
 1. It is **their** terminal or browser. Look before every action.
@@ -39,7 +50,9 @@ Never leave a space in the URL (`%20`): curl sends nothing. `-g` stops curl from
 
 3. A sandboxed harness may block Unix sockets or network: request permission, no workaround.
 
-No line yet: [references/sessions.md](references/sessions.md).
+No line yet: [references/sessions.md](references/sessions.md). Trying or testing a web app you are
+building: with the `done-gate` skill, `gate use --live` starts the app, prints the line and records
+what is done as replayable steps, which it can turn into Playwright tests.
 
 ## Which file to read
 
@@ -63,5 +76,5 @@ The body is a sentence saying why. `curl -s` hides the status: add `-w '\n%{http
 | 404 | unknown endpoint or no matching element | re-read the guide or `page` |
 | 409 | cannot act now (e.g. a dialog is open) | read the message |
 | 429 | 10 wrong codes: locked 10 minutes | wait, ask for a fresh line |
-| 503 | command or share not started yet | retry shortly |
+| 503 | command or share not started yet (`state` may already say 200) | nothing was done: retry the call shortly |
 | 504 | page did not answer | check `state`; a dialog may be open |

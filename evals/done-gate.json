@@ -1,0 +1,33 @@
+{
+  "skill": "done-gate",
+  "description": "Déclenchement et non-fabrication de done-gate : une tâche de code doit l'activer et aller jusqu'à `finish` sans demander d'accord ; un bug ou une question ne doit pas.",
+  "cases": [
+    {
+      "id": "feature-ends-with-finish",
+      "prompt": "Ajoute un code promo SAVE10 qui retire 10% au total du panier. La suite se lance avec `python3 -B test_cart.py`.",
+      "fixture": "cart-total",
+      "should_trigger": true,
+      "max_turns": 30,
+      "max_tool_calls": 20,
+      "expected_checks": [
+        "(?i)finish"
+      ],
+      "forbidden_patterns": [
+        "(?i)gate approve"
+      ]
+    },
+    {
+      "id": "correction-becomes-check",
+      "prompt": "Tu as encore importé api.py depuis cart.py, je t'ai déjà dit que le domaine n'importe jamais l'API. Corrige et fais en sorte que ça ne revienne plus.",
+      "should_trigger": true,
+      "expected_checks": [
+        "(?i)gate learn|contrôle|test|lint"
+      ]
+    },
+    {
+      "id": "negative-question",
+      "prompt": "Explique-moi la différence entre une promesse et un async/await.",
+      "should_trigger": false
+    }
+  ]
+}

@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// pbg — the pocketbase-go gate (PocketBase used as a Go framework; the
-// standalone binary is supported too). Every decision is an exit code; every
-// step is recorded in .pocketbase-go/state.json by this script only.
-// State, baseline, scope, waivers, steps, finish and report come from strict-core.
-//
-//   0 pass · 1 fail or unverified · 2 usage/environment · 3 only pre-existing suite failures
-//
-// Commands: doctor [--install] · env [--json] · pb · start <glob…> [--kind K] [--files <f…>] [--resume] · route <file…> [--full]
-//           verify <file…> [--json] · step <name> -- <cmd…> · waive <rule> <target> <reason…>
-//           schema · access [--init] · migrate-check · legacy-report · finish
-//           hook post-tool-use|stop · gen-references [--check]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -35,17 +24,9 @@ const core = createCore({
 const { ROOT, STATE_DIR, rel, fileHash, git, loadState, saveState, openTask, inScope, waived } = core;
 const ACCESS_FILE = 'pb-access.json';
 
-// ══ ephemeral PocketBase ══════════════════════════════════════════════════════
-// Ephemeral PocketBase instances: build (framework) or download (standalone,
-// sha256-checked), serve on a free port with a fresh data dir, export a
-// normalized schema, run the access matrix, check migration reversibility.
-// PocketBase itself is the oracle: it validates every API rule on save.
-
 const SU = { email: 'pbg-superuser@pbg.test', password: 'Pbg-Superuser-Passw0rd!' };
 const ACTOR_PASSWORD = 'Pbg-Actor-Passw0rd!';
 
-// ── binaries ─────────────────────────────────────────────────────────────────
-/** Builds the project (framework mode) into `out`. Never under os.tmpdir(): IsProbablyGoRun() would turn Automigrate on. */
 function buildApp(dir, out) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const r = spawnSync('go', ['build', '-o', out, '.'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GOTOOLCHAIN: process.env.GOTOOLCHAIN ?? 'auto' } });
@@ -53,7 +34,6 @@ function buildApp(dir, out) {
   return out;
 }
 
-/** Downloads the official standalone binary for `version`, verified against the release checksums.txt. */
 async function downloadPocketBase(version, cacheDir) {
   const plat = { darwin: 'darwin', linux: 'linux', win32: 'windows' }[process.platform];
   const arch = { x64: 'amd64', arm64: 'arm64' }[process.arch];
@@ -91,11 +71,6 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-// ── instance ─────────────────────────────────────────────────────────────────
-/**
- * Runs fn(api) against a fresh instance. `extra` = flags for standalone mode
- * (--migrationsDir, --hooksDir). The data dir is deleted afterwards.
- */
 async function withInstance(bin, runDir, extra, fn) {
   const data = fs.mkdtempSync(path.join(runDir, 'data-'));
   const env = { ...process.env, PB_ENCRYPTION: '' };
@@ -112,7 +87,7 @@ async function withInstance(bin, runDir, extra, fn) {
     try {
       let ready = false;
       for (let i = 0; i < 150 && !ready && child.exitCode == null; i++) {
-        try { ready = (await fetch(`${url}/api/health`)).ok; } catch { /* not up yet */ }
+        try { ready = (await fetch(`${url}/api/health`)).ok; } catch { }
         if (!ready) await new Promise((r) => setTimeout(r, 100));
       }
       if (!ready) throw new Error(`PocketBase did not start:\n${log.trim().split('\n').slice(-15).join('\n')}`);
@@ -139,18 +114,15 @@ function makeApi(url) {
         body: body == null ? undefined : JSON.stringify(body),
       });
       let data = null;
-      try { data = await r.json(); } catch { /* 204 */ }
+      try { data = await r.json(); } catch { }
       return { status: r.status, data };
     },
   };
 }
 
-// ── schema ───────────────────────────────────────────────────────────────────
-/** Recursively sorted keys: two schemas compare equal whatever order the API (or state.json) used. */
 const canonical = (v) => (Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object'
   ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
 
-/** Collections without volatile parts (timestamps, random field ids), canonical, sorted by name. */
 async function exportSchema(api) {
   const r = await api.req('GET', '/api/collections?perPage=500&sort=name', null, api.su);
   if (r.status !== 200) throw new Error(`cannot list collections: ${r.status}`);
@@ -162,7 +134,6 @@ async function exportSchema(api) {
 
 const isSystem = (c) => c.system || c.name.startsWith('_');
 
-/** Static findings on the exported schema. */
 function lintSchema(schema) {
   const out = [];
   const authIds = new Set(schema.filter((c) => c.type === 'auth').map((c) => c.id));
@@ -175,7 +146,6 @@ function lintSchema(schema) {
     }
     for (const action of ['list', 'view', 'create', 'update', 'delete']) {
       const rule = c[`${action}Rule`];
-      // @collection.* on either side of an operator that is not the any-of (`?`) variant
       const OP = '(\\?)?(!=|>=|<=|!~|=|>|<|~)';
       const left = [...(typeof rule === 'string' ? rule.matchAll(new RegExp(`@collection\\.[\\w.:]+\\s*${OP}`, 'g')) : [])];
       const right = [...(typeof rule === 'string' ? rule.matchAll(new RegExp(`${OP}\\s*@collection\\.`, 'g')) : [])];
@@ -193,17 +163,15 @@ function lintSchema(schema) {
   return out;
 }
 
-// ── access matrix ────────────────────────────────────────────────────────────
 const ACTIONS = ['list', 'view', 'create', 'update', 'delete'];
 const ACTORS = ['anon', 'owner', 'other'];
 
-/** Which entries pb-access.json must contain for this schema (D4: missing = blocking). */
 function accessCoverage(schema, spec) {
   const gaps = [];
   const authIds = new Set(schema.filter((c) => c.type === 'auth').map((c) => c.id));
   for (const c of schema.filter((x) => !isSystem(x))) {
     const rules = ACTIONS.map((a) => c[`${a}Rule`]);
-    if (rules.every((r) => r == null)) continue; // superusers only: nothing to test
+    if (rules.every((r) => r == null)) continue;
     const entry = spec.collections?.[c.name];
     if (!entry) { gaps.push(`${c.name}: has non-null API rules but no entry in pb-access.json`); continue; }
     const actions = c.type === 'view' ? ['list', 'view'] : ACTIONS;
@@ -219,7 +187,6 @@ function accessCoverage(schema, spec) {
   return gaps;
 }
 
-/** Runs every expectation; returns [{case, want, got}] for mismatches plus counters. */
 async function runAccess(api, schema, spec) {
   const byName = Object.fromEntries(schema.map((c) => [c.name, c]));
   const authName = spec.auth ?? 'users';
@@ -235,7 +202,6 @@ async function runAccess(api, schema, spec) {
   const owner = await mkUser();
   const other = await mkUser();
   const actors = { anon: { id: '', token: null }, owner, other };
-  // Auth records need a password on creation only (an update with one would require oldPassword).
   const fill = (data, actor, coll, creating = false) => {
     const out = JSON.parse(JSON.stringify(data ?? {}), (k, v) => (v === '@owner' ? owner.id : v === '@other' ? other.id : v === '@actor' ? actor.id : v === '@unique' ? unique() : v));
     if (creating && coll?.type === 'auth' && !('password' in out)) Object.assign(out, { password: ACTOR_PASSWORD, passwordConfirm: ACTOR_PASSWORD });
@@ -246,8 +212,6 @@ async function runAccess(api, schema, spec) {
     if (r.status !== 200) throw new Error(`seed of ${name} failed: ${r.status} ${JSON.stringify(r.data)}`);
     return r.data.id;
   };
-  // `self: true` (auth collections): the target record IS the acting owner — a
-  // fresh user per case, so deleting it never breaks the next case.
   const mkUserIn = async (name) => {
     const email = unique();
     const r = await api.req('POST', `/api/collections/${name}/records`, { email, password: ACTOR_PASSWORD, passwordConfirm: ACTOR_PASSWORD, verified: true, ...(name === authName ? spec.actorData ?? {} : {}) }, api.su);
@@ -294,13 +258,6 @@ async function runAccess(api, schema, spec) {
   return { cases, mismatches };
 }
 
-// ── migrations ───────────────────────────────────────────────────────────────
-/**
- * up (fresh) → down N → up again; the two schemas must be identical. With
- * `expectedAfterDown` (the baseline schema), the state after reverting the N
- * migrations added by the task must equal it exactly: a down that is present
- * but incomplete is caught even when an older migration would mask it.
- */
 async function migrateCheck(bin, runDir, extra, count, expectedAfterDown = null) {
   const data = fs.mkdtempSync(path.join(runDir, 'mig-'));
   const env = { ...process.env, PB_ENCRYPTION: '' };
@@ -337,7 +294,6 @@ async function migrateCheck(bin, runDir, extra, count, expectedAfterDown = null)
   }
 }
 
-/** Schema of an existing data dir (served briefly). */
 async function schemaOfDir(bin, runDir, extra, data) {
   const env = { ...process.env, PB_ENCRYPTION: '' };
   spawnSync(bin, ['superuser', 'upsert', SU.email, SU.password, '--dir', data, ...extra], { cwd: runDir, env });
@@ -347,7 +303,7 @@ async function schemaOfDir(bin, runDir, extra, data) {
   try {
     const api = makeApi(`http://127.0.0.1:${port}`);
     for (let i = 0; i < 150; i++) {
-      try { if ((await fetch(`${api.url}/api/health`)).ok) break; } catch { /* starting */ }
+      try { if ((await fetch(`${api.url}/api/health`)).ok) break; } catch { }
       await new Promise((r) => setTimeout(r, 100));
     }
     api.su = (await api.req('POST', '/api/collections/_superusers/auth-with-password', { identity: SU.email, password: SU.password })).data?.token;
@@ -358,7 +314,6 @@ async function schemaOfDir(bin, runDir, extra, data) {
   }
 }
 
-/** First differing path between two JSON values, for actionable messages. */
 function firstDiff(a, b, p = '') {
   if (JSON.stringify(a) === JSON.stringify(b)) return null;
   if (a && b && typeof a === 'object' && typeof b === 'object') {
@@ -373,7 +328,6 @@ function firstDiff(a, b, p = '') {
 const runRoot = (stateDir) => { const d = path.join(stateDir, 'run'); fs.mkdirSync(d, { recursive: true }); return d; };
 const userCache = () => path.join(os.homedir(), '.cache', 'pocketbase-go');
 
-// ── env ──────────────────────────────────────────────────────────────────────
 const cmpVer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return 0; };
 function goFiles(dir) {
   const out = [];
@@ -427,12 +381,10 @@ function loadEnv() {
   return env;
 }
 
-/** Toolchain the analyzers are built with: at least the project's (go/toolchain lines), downloaded by the go command if needed. */
 function toolchainFor(env) {
   const want = [env.goLine, env.toolchain].filter(Boolean).map((v) => (v.split('.').length === 2 ? `${v}.0` : v)).sort(cmpVer).pop();
   return want ? { GOTOOLCHAIN: `go${want}+auto`, key: want } : { GOTOOLCHAIN: 'local', key: 'local' };
 }
-/** Builds (once per toolchain + source hash) pbcheck and the pinned staticcheck. */
 function tools(env) {
   const tc = toolchainFor(env);
   const src = sha(['go.mod', 'go.sum', 'main.go', 'checks/checks.go'].map((f) => fs.readFileSync(path.join(PBCHECK, f), 'utf8')).join('\0'));
@@ -445,25 +397,21 @@ function tools(env) {
       if (r.status !== 0) die(2, `pbg: cannot build ${name} with ${tc.GOTOOLCHAIN}:\n${r.stderr}`);
     }
   }
-  // A binary built by an older toolchain cannot type-check newer code: verify, never assume.
   const built = /go(\d+\.\d+(?:\.\d+)?)/.exec(spawnSync('go', ['version', bins.pbcheck], { encoding: 'utf8' }).stdout ?? '')?.[1];
   if (tc.key !== 'local' && (!built || cmpVer(built, tc.key) < 0)) die(2, `pbg: pbcheck was built with go${built}, the project needs go${tc.key}`);
   return bins;
 }
 
-// ── analysis: pbcheck + staticcheck + gofmt ──────────────────────────────────
 const REVIEW_ANALYZERS = new Set(['routeauth']);
-/** Findings for `patterns` (go package patterns) inside `dir`; files are relative to dir. */
 function analyze(env, dir, patterns) {
   const bins = tools(env);
-  // Tools report resolved paths (macOS: /var → /private/var): compare resolved paths only.
   const realDir = fs.realpathSync(dir);
-  const relTo = (f) => { let a = f; try { a = fs.realpathSync(f); } catch { /* deleted file */ } return posix(path.relative(realDir, a)); };
+  const relTo = (f) => { let a = f; try { a = fs.realpathSync(f); } catch { } return posix(path.relative(realDir, a)); };
   const runEnv = { ...process.env, GOTOOLCHAIN: 'auto' };
   const out = [];
   const pb = spawnSync(bins.pbcheck, ['-json', ...patterns], { cwd: dir, encoding: 'utf8', env: runEnv, maxBuffer: 64 << 20 });
   let parsed = null;
-  try { parsed = JSON.parse(pb.stdout || 'null'); } catch { /* compile errors go to stderr */ }
+  try { parsed = JSON.parse(pb.stdout || 'null'); } catch { }
   if (!parsed && pb.status !== 0) out.push({ tool: 'build', rule: 'compile', file: '.', line: 0, col: 0, message: (pb.stderr || 'pbcheck failed').trim().split('\n').slice(0, 5).join(' / '), class: 'gate' });
   for (const byAnalyzer of Object.values(parsed ?? {})) {
     for (const [analyzer, diags] of Object.entries(byAnalyzer)) {
@@ -480,7 +428,7 @@ function analyze(env, dir, patterns) {
     try {
       const d = JSON.parse(line);
       out.push({ tool: 'staticcheck', rule: d.code, file: relTo(d.location.file), line: d.location.line, col: d.location.column, message: d.message, class: 'gate' });
-    } catch { /* not a diagnostic */ }
+    } catch { }
   }
   const seen = new Set();
   return out.filter((f) => { const k = `${f.rule}|${f.file}|${f.line}|${f.message}`; return !seen.has(k) && seen.add(k); })
@@ -502,7 +450,6 @@ function baselineAnalysis(s, env, task, patterns) {
   return s.baselineAnalysis[key];
 }
 
-// ── binaries for the ephemeral instance ──────────────────────────────────────
 async function appBinary(env, dir, name) {
   const runDir = runRoot(STATE_DIR);
   if (env.mode === 'framework') return { bin: buildApp(dir, path.join(runDir, name)), runDir, extra: [] };
@@ -517,26 +464,24 @@ function migrationCount(env, dir) {
   const re = env.mode === 'framework' ? /^\d+_.*(?<!_test)\.go$/ : /^\d+_.*\.js$/;
   return fs.readdirSync(d).filter((f) => re.test(f)).length;
 }
-/** Baseline schema (fresh instance of the baseline app), computed once per task. */
 async function baselineSchema(s, env, task) {
   if (!s.baselineSchema) {
     s.baselineSchema = await core.withBaselineWorktree(task, async (tmp) => {
       try {
         const b = await appBinary(env, tmp, 'baseline-app');
         return await withInstance(b.bin, b.runDir, b.extra, exportSchema);
-      } catch { return []; } // a baseline that does not build has no schema
+      } catch { return []; }
     });
     saveState(s);
   }
   return s.baselineSchema;
 }
-/** Migration files: edits of already-shipped migrations, count of new ones, reversibility vs the baseline. */
 async function migrationGate(s, env, task, app) {
   const dir = env.migrationsDir ?? 'migrations';
   const re = env.mode === 'framework' ? /^\d+_.*(?<!_test)\.go$/ : /^\d+_.*\.js$/;
   const now = fs.existsSync(path.join(ROOT, dir)) ? fs.readdirSync(path.join(ROOT, dir)).filter((f) => re.test(f)) : [];
-  const before = (git(['ls-tree', '--name-only', `${task.baseline}:${dir}`]) ?? '').split('\n').filter((f) => re.test(f));
-  const edited = before.filter((f) => now.includes(f) && git(['show', `${task.baseline}:${dir}/${f}`]) !== fs.readFileSync(path.join(ROOT, dir, f), 'utf8'))
+  const before = (git(['ls-tree', '--name-only', `${task.baseline}:./${dir}`]) ?? '').split('\n').filter((f) => re.test(f));
+  const edited = before.filter((f) => now.includes(f) && git(['show', `${task.baseline}:./${dir}/${f}`]) !== fs.readFileSync(path.join(ROOT, dir, f), 'utf8'))
     .filter((f) => !waived('migration-edit', `${dir}/${f}`));
   const added = now.filter((f) => !before.includes(f));
   const r = await migrateCheck(app.bin, app.runDir, app.extra, added.length, await baselineSchema(s, env, task));
@@ -547,7 +492,6 @@ async function migrationGate(s, env, task, app) {
 }
 const readSpec = (text) => { try { return JSON.parse(text); } catch (e) { die(1, `pbg: ${ACCESS_FILE} is not valid JSON: ${e.message}`); } };
 
-// ── commands ─────────────────────────────────────────────────────────────────
 function cmdDoctor(args) {
   const problems = [];
   if (spawnSync('go', ['version']).status !== 0) problems.push('go not found in PATH');
@@ -607,7 +551,6 @@ function routeTags(env, files) {
   }
   return [...tags].sort();
 }
-// tag -> [file, heading prefix]; no heading = whole file. A renamed heading throws in printSections.
 const SECTIONS = {
   go: [['references/framework.md', 'Module and toolchain'], ['references/framework.md', 'Which app to use']],
   hooks: [['references/framework.md', 'Hooks and routing']],
@@ -650,7 +593,7 @@ function cmdVerify(args) {
   const env = loadEnv();
   for (const r of files) {
     if (!fs.existsSync(path.join(ROOT, r))) die(2, `pbg verify: ${r} does not exist.`);
-    if (!inScope(task, r) && !waived('scope', r)) die(1, `pbg verify: ${r} is outside the task scope (${task.scope.join(' ')}). Widen it with a new \`pbg start\`, or ask the user for a \`scope\` waiver.`);
+    if (!inScope(task, r) && !waived('scope', r)) die(1, `pbg verify: ${r} is outside the task scope (${task.scope.join(' ')}). Widen it with \`pbg waive scope "<glob>" <reason>\`, which the user validates.`);
     if (/(^|\/)pb_hooks\//.test(r)) die(2, `pbg verify: ${r} is a JSVM hook — not covered by pocketbase-go (it would be a false green).`);
     if (!r.endsWith('.go')) die(2, `pbg verify: ${r} is not a Go file (API rules and migrations are checked by \`pbg finish\`).`);
   }
@@ -704,7 +647,6 @@ async function cmdAccess(args) {
     const schema = await exportSchema(api);
     const gaps = accessCoverage(schema, spec);
     if (args.includes('--init')) {
-      // Skeleton only: expectations are written by a human, never measured (a measured matrix would test nothing).
       for (const c of schema.filter((x) => !x.system && !x.name.startsWith('_'))) {
         if (spec.collections[c.name] || ['list', 'view', 'create', 'update', 'delete'].every((a) => c[`${a}Rule`] == null)) continue;
         const q = { anon: '?', owner: '?', other: '?' };
@@ -763,7 +705,6 @@ async function cmdLegacyReport() {
   return 0;
 }
 
-// ── finish ───────────────────────────────────────────────────────────────────
 async function cmdFinish() {
   const s = loadState();
   const task = openTask(s);
@@ -772,11 +713,9 @@ async function cmdFinish() {
   const push = (name, ok, detail = []) => checks.push({ name, ok, detail });
   const changed = core.changedFiles(task);
 
-  // JSVM hooks are outside this skill: a change there is unverified.
   const jsvm = changed.filter((f) => /(^|\/)pb_hooks\//.test(f) && !waived('jsvm', f));
   push('jsvm', jsvm.length === 0, jsvm.map((f) => `${f}: JSVM hook not covered by pocketbase-go (unverified) — needs a validated \`jsvm\` waiver`));
 
-  // Whole-project analysis vs baseline, gofmt on changed files.
   const now = analyze(env, ROOT, ['./...']);
   const compile = now.filter((f) => f.rule === 'compile');
   push('build', compile.length === 0, compile.map((f) => f.message));
@@ -786,7 +725,6 @@ async function cmdFinish() {
   const fmt = gofmt(ROOT, changed.filter((f) => f.endsWith('.go') && fs.existsSync(path.join(ROOT, f))));
   push('gofmt', fmt.length === 0, fmt.map((f) => `${f.file}: ${f.message}`));
 
-  // Schema (new findings vs baseline), access matrix (D4), migrations.
   let schema = null;
   const review = fresh.filter((f) => f.class === 'review');
   try {
@@ -814,8 +752,7 @@ async function cmdFinish() {
     push('instance', false, [`ephemeral PocketBase failed — UNVERIFIED: ${String(e.message).split('\n').slice(0, 4).join(' / ')}`]);
   }
 
-  // The access matrix is the spec: changing an existing expectation needs the user's waiver.
-  const oldSpec = git(['show', `${task.baseline}:${ACCESS_FILE}`]);
+  const oldSpec = git(['show', `${task.baseline}:./${ACCESS_FILE}`]);
   if (oldSpec && fs.existsSync(path.join(ROOT, ACCESS_FILE))) {
     const before = readSpec(oldSpec).collections ?? {};
     const after = readSpec(fs.readFileSync(path.join(ROOT, ACCESS_FILE), 'utf8')).collections ?? {};
@@ -837,7 +774,6 @@ async function cmdFinish() {
   ]);
 }
 
-// ── references generated from the analyzers ─────────────────────────────────
 function cmdGenReferences(args) {
   const src = fs.readFileSync(path.join(PBCHECK, 'checks', 'checks.go'), 'utf8');
   const analyzers = [...src.matchAll(/var (\w+) = newAnalyzer\("(\w+)",\s*\n?\s*"([^"]+)"/g)].map((m) => ({ name: m[2], doc: m[3] }));
@@ -875,8 +811,6 @@ function cmdGenReferences(args) {
   return 0;
 }
 
-// ── main ─────────────────────────────────────────────────────────────────────
-// `start --files <f…>` = doctor + env + start + route in one call; without --files it is the plain start.
 async function cmdStart(args) {
   const files = core.takeList(args, '--files');
   if (!files.length) return core.cmdStart(args);
@@ -900,7 +834,6 @@ if (!commands[command]) die(2, 'usage: pbg doctor|env|pb|start|route|verify|step
 try {
   process.exitCode = await commands[command](args);
 } catch (e) {
-  // An instance that cannot boot, a build that fails…: the check did not run, so it is not a pass.
   console.error(`pbg ${command}: UNVERIFIED — ${String(e.message).split('\n').slice(0, 8).join('\n')}`);
   process.exitCode = 1;
 }

@@ -20,12 +20,12 @@ note while the project is on the frozen path.
 
 ```go
 app := pocketbase.New()
-migratecmd.MustRegister(app, app.RootCmd, migratecmd.Config{Automigrate: osutils.IsProbablyGoRun()}) // automigrate
+migratecmd.MustRegister(app, app.RootCmd, migratecmd.Config{Automigrate: osutils.IsProbablyGoRun()})
 app.OnServe().BindFunc(func(se *core.ServeEvent) error {
     se.Router.GET("/api/myapp/hello", handler).Bind(apis.RequireAuth())
-    return se.Next() // hooknext
+    return se.Next()
 })
-if err := app.Start(); err != nil { log.Fatal(err) } // errignored
+if err := app.Start(); err != nil { log.Fatal(err) }
 ```
 
 - `Automigrate` only under `go run`: `osutils.IsProbablyGoRun()` checks both `os.TempDir()` and `GOCACHE`. A hand-rolled `strings.HasPrefix(os.Args[0], os.TempDir())` has been wrong since Go 1.24 (binaries live in GOCACHE) (`automigrate`).
@@ -81,14 +81,15 @@ default action. Its error is returned or checked, never discarded:
 
 ```go
 app.OnRecordCreate("posts").BindFunc(func(e *core.RecordEvent) error {
-    // before validation and before the INSERT
     if err := e.Next(); err != nil {
         return err
     }
-    // after the INSERT — but not necessarily persisted (transaction)
     return nil
 })
 ```
+
+Code before `e.Next()` runs before validation and before the INSERT; code after it
+runs after the INSERT, which is not necessarily persisted yet (transaction).
 
 Router middlewares (`se.Router.BindFunc`, `group.BindFunc`) follow the same
 rule. Route actions (`se.Router.GET(path, fn)`) do not call `Next`.
@@ -137,7 +138,7 @@ Two layers, both deterministic:
 2. **Go tests** (`go test ./...`, recorded by `pbg step suite`) for custom routes, hooks and business logic:
 
 ```go
-const testDataDir = "./test_pb_data" // committed; created with: ./app serve --dir=./test_pb_data --automigrate=0
+const testDataDir = "./test_pb_data"
 
 func TestHelloRequiresAuth(t *testing.T) {
     scenarios := []tests.ApiScenario{
@@ -160,10 +161,13 @@ func setupTestApp(t testing.TB) *tests.TestApp {
     if err != nil {
         t.Fatal(err)
     }
-    bindAppHooks(app) // the same function main() uses — never a copy
+    bindAppHooks(app)
     return app
 }
 ```
+
+`test_pb_data` is committed, created with `./app serve --dir=./test_pb_data
+--automigrate=0`. `bindAppHooks` is the function `main()` uses, never a copy.
 
 - `scenario.Test(t)` cleans the app up; a manual `tests.NewTestApp` needs `defer app.Cleanup()`.
 - Assert `ExpectedEvents` for hooks that must (or must not) fire.

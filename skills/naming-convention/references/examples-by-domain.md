@@ -185,38 +185,47 @@ order_handler_stuff.py  // "stuff" not in vocabulary
 
 ## Database Tables & Columns
 
+Tables are snake_case with a plural entity suffix:
+
 ```sql
--- ✅ Tables: snake_case, plural entity suffix
 users
 orders
 order_items
 user_sessions
 payment_logs
 task_batches
+```
 
--- ✅ Columns: snake_case, approved attribute suffix
+Columns are snake_case with an approved attribute suffix; booleans take the `is_`
+or `has_` prefix:
+
+```sql
 user_id
 order_status
 total_amount
 created_timestamp
 updated_timestamp
-is_active          -- boolean: is_ prefix
-has_paid           -- boolean: has_ prefix
+is_active
+has_paid
 session_token
 request_payload
+```
 
--- ✅ Index & constraint naming: [type]_[table]_[column]
+Indexes and constraints follow `[type]_[table]_[column]`:
+
+```sql
 idx_users_email
 fk_orders_user_id
 uq_users_email
-
--- ❌ Forbidden
-User               -- PascalCase invalid in SQL
-orderData          -- "data" not in vocabulary
-tbl_users          -- "tbl_" not in prefix list
-flag               -- not in vocabulary
-dt                 -- abbreviation
 ```
+
+| ❌ Forbidden | Why |
+|:--|:--|
+| `User` | PascalCase is invalid in SQL |
+| `orderData` | "data" is not in the vocabulary |
+| `tbl_users` | `tbl_` is not in the prefix list |
+| `flag` | not in the vocabulary |
+| `dt` | abbreviation |
 
 ---
 

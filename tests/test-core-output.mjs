@@ -1,4 +1,3 @@
-// Conservation and bound of strict-core's compact findings output. Run: node tests/test-core-output.mjs
 import assert from 'node:assert/strict';
 import { printFindings, suggestOptions } from '../skills/strict-core/lib/core.mjs';
 

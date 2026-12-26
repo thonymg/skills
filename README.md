@@ -26,11 +26,30 @@ Or install globally with `-g`. Learn more at [vercel-labs/skills](https://github
 
 | Skill | Description | Triggers |
 |-------|-------------|----------|
+| [done-gate](skills/done-gate) | Default workflow for code tasks, where "done" is an exit code — checklist proven red without the code, enforced architecture, journeys replayed in the real app, permanent checks that only ratchet up, new-findings-only lint, model-free orchestration of cheap-model swarms | architecture, swarm, implement, add, modify, refactor, definition of done, checklist, ajoute, implémente |
 | [naming-convention](skills/naming-convention) | Structured naming convention system — syntax, semantics, and grammar rules for variables, functions, classes, files, and more | naming, convention, prefix, suffix, camelCase, snake_case, identifier |
 | [fix-root](skills/fix-root) | Root-cause-first bug fix — ≥3 hypotheses before picking one, evidence and impact map via the codebase graph, failing test first, minimal fix, then re-verifies impact/consequences with the same graph before the full suite | fix this bug, corrige ce bug, root cause, RCA, cause profonde, debug this error, resolve this exception |
 | [svelte-strict](skills/svelte-strict) | Deterministic Svelte 5 (runes) + SvelteKit + shadcn-svelte workflow — one CLI (`svs`) scopes the task, lints with the project's compiler + eslint-plugin-svelte + 44 tested rules, blocks only NEW findings vs a git baseline, forbids silent suppressions/config loosening, generates the report | svelte, sveltekit, runes, $state, $derived, $effect, load, form actions, shadcn-svelte, migrate Svelte 4 |
 | [pocketbase-go](skills/pocketbase-go) | Deterministic PocketBase-as-a-Go-framework workflow — one CLI (`pbg`): 12 tested PocketBase analyzers + staticcheck + gofmt (new findings only), then an ephemeral PocketBase built from the project: API rules, a blocking access matrix (anon/owner/other + spoofing/ownership probes), migrations reversible against the baseline | pocketbase, OnRecordCreate, OnServe, e.Next, txApp, migrations, API rules, access control |
-| [strict-core](skills/strict-core) | Shared gate machinery of svelte-strict and pocketbase-go (state, git baseline, scope, user-validated waivers, steps, finish, report) — a library, never invoked directly | — |
+| [strict-core](skills/strict-core) | Shared gate machinery of done-gate, svelte-strict and pocketbase-go (state, git baseline, scope, user-validated waivers, steps, finish, report) — a library, never invoked directly | — |
+
+### done-gate
+
+One CLI, `gate` ([SKILL.md](skills/done-gate/SKILL.md)): `start` → `lock` (every check of the checklist must fail without the code of the task) → code → `finish`. `status` tells what changed, what waits for the user and the next command.
+
+- `start` sets the project up on its own: it registers the test, type and build commands that already pass (never one that looks like it publishes, migrates or resets data), drafts the architecture from the real imports, and runs `svelte-strict` or `pocketbase-go` inside when the task touches their files, with one `finish` for both.
+- The user is asked only for irreversible lines, architecture rules, a changed journey or `app`, and exceptions: they run `approve` in their own terminal. A checklist needs no approval; it can be added to along the way, never weakened.
+- A file changed outside the scope, or no declared architecture, is a warning.
+
+- `learn` turns a correction into a permanent check that must fail when added; `require` records the suite. `done-gate.json` only ratchets up.
+- `architecture` in `done-gate.json` declares modules, allowed imports, entries and bans; the user adopts the draft with `gate approve architecture`, `gate map` shows the real imports, `gate arch` lists violations, `finish` blocks new ones (TS/JS/Svelte, Python, Go).
+- `app` and `features` declare how the web app runs and what a person does in it; `gate use` plays the journeys in a real local Chrome, `finish` replays the ones the task touched and keeps screenshots.
+- Web apps: `gate use --live` opens one Chrome window shared through `shoulder` and records what you or the agent do as steps; `gate use --playwright` turns the green journeys into `e2e/journeys.e2e.ts`, and `finish` refuses a stale or hand-edited one.
+- Code is the only source of truth: `finish` refuses new comments (every language) and documents the task leaves behind, then erases its own; `gate comments` lists legacy ones. Same rule in svelte-strict, pocketbase-go and fix-root.
+- `gate swarm` hands violations to cheap workers (Haiku, Qwen, any command) in parallel worktrees; a script judges and integrates on a side branch, no orchestrating model.
+- Irreversible lines (delete, drop, send, pay, publish, migration) need the user's approval.
+- With an oxlint config (Cloudflare preset), only findings the task adds block; no rule is turned off.
+- Requires `strict-core` and `naming-convention`; `gate use --live` also needs `shoulder`.
 
 ### naming-convention
 
@@ -60,6 +79,7 @@ every phase, not just to locate the bug.
   radius, `trace_path` again to catch scope creep, `search_graph` to
   confirm no sibling occurrence of the same bug was left behind, then the
   full suite and a separate self-critique pass before reporting.
+- Needs the sibling `strict-core` and Node to close: it checks that the fix adds no comment.
 
 ### svelte-strict
 
@@ -99,7 +119,7 @@ Two layers, both wired for CI:
 
   Fixtures live in `tests/fixtures/` (`violations/` with known counts, `clean/` with zero, `custom-vocab/` proving `vocabulary/custom.md` is honored). Expected counts per check are pinned in `tests/expected.json`.
 
-- **Skill trigger evals** — one prompt set per skill in `evals/*.json` (`naming-convention`, `fix-root`, `svelte-strict`, `pocketbase-go`), played through `claude -p` in a throwaway workspace (costs API budget; manual workflow `evals.yml`):
+- **Skill trigger evals** — one prompt set per skill in `evals/*.json` (`naming-convention`, `done-gate`, `fix-root`, `svelte-strict`, `pocketbase-go`), played through `claude -p` in a throwaway workspace (costs API budget; manual workflow `evals.yml`):
 
   ```bash
   python3 evals/run-evals.py fix-root --dry-run       # list cases, no API calls

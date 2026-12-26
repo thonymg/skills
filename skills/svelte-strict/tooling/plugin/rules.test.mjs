@@ -1,5 +1,3 @@
-// RuleTester suite: every svelte-strict rule has >= 1 valid (good) and >= 1
-// invalid (bad) case — enforced by the last test. Run: node --test tooling/plugin
 import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +12,6 @@ RuleTester.describe = describe;
 RuleTester.it = it;
 RuleTester.itOnly = it.only;
 
-// Fake shadcn ui folder on disk (barrel shape is read from it).
 const UI = fs.mkdtempSync(path.join(os.tmpdir(), 'svs-ui-'));
 for (const [folder, index] of Object.entries({
   dialog: "export { Root, Content, Title } from './x';", button: "export { Button, buttonVariants } from './x';",

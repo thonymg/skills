@@ -1,32 +1,4 @@
 #!/usr/bin/env bash
-# Mechanically verifies fix-root step 10: the full suite, run WITHOUT then
-# WITH the fix, and the failing tests compared. Replaces "I ran the suite,
-# the remaining failure was already there" — a self-report — with a diff of
-# two measured runs.
-#
-# Usage:
-#   verify-suite.sh [--fail-pattern <ERE>] "<suite-cmd>" -- <fix-file> [<fix-file> ...]
-#
-# <fix-file>... are the uncommitted files that make up the fix (same as
-# verify-test-first.sh). The new test file stays in place for both runs.
-#
-# Exit codes — each one is a decision, not a hint:
-#   0 = suite green with the fix.
-#   3 = only PRE-EXISTING failures remain (they fail without the fix too):
-#       the fix introduced nothing; report them as separate bugs, don't revert.
-#   1 = the fix introduced a NEW failure (revert and re-diagnose, never patch
-#       forward) — or the suite fails and its failing tests cannot be
-#       identified, so new and pre-existing cannot be told apart: UNVERIFIED.
-#   2 = usage/environment error.
-#
-# Failing tests are identified from the suite output with built-in patterns
-# (pytest, unittest, go test, cargo test, jest/vitest, rspec, mocha,
-# phpunit, minitest). --fail-pattern <ERE> replaces them: an extended regex
-# matching a WHOLE output line (^…$) whose first group captures one failing
-# test id, e.g.
-#   --fail-pattern '^not ok [0-9]+ - (.*)$'          (TAP)
-#
-# Zero dependencies beyond bash, git, sed, sort, comm.
 set -u
 
 die() { echo "verify-suite: $*" >&2; exit 2; }
@@ -57,18 +29,22 @@ done
 
 work="$(mktemp -d)"
 stashed=0
+restore_fix() {
+  stashed=0
+  git stash pop --index --quiet 2>/dev/null || git stash pop --quiet && return 0
+  echo "verify-suite: could not restore the fix — it is STILL IN THE STASH ($(git stash list | head -1)). Recover with: git checkout -- ${fix_files[*]} && git stash pop. Cause: the suite rewrote a fix file (formatter, codegen, snapshot update)." >&2
+  return 1
+}
 cleanup() {
-  if [ "$stashed" -eq 1 ]; then
-    git stash pop --index --quiet 2>/dev/null || git stash pop --quiet 2>/dev/null
-  fi
+  local code=$?
   rm -rf "$work"
+  [ "$stashed" -eq 0 ] || restore_fix || code=2
+  exit "$code"
 }
 trap cleanup EXIT
 
-# One failing-test id per line, sorted and de-duplicated. ANSI colours and
-# trailing durations are stripped so the same test matches in both runs.
 esc="$(printf '\033')"
-sep="$(printf '\001')"   # sed delimiter that can't appear in a --fail-pattern
+sep="$(printf '\001')"
 failing_ids() {
   sed -E "s/${esc}\[[0-9;]*[A-Za-z]//g" "$1" > "$1.plain"
   if [ -n "$fail_pattern" ]; then
@@ -84,18 +60,15 @@ failing_ids() {
       -e 's/^rspec (\.\/[^ ]+).*$/\1/p' \
       -e 's/^([A-Za-z_][A-Za-z0-9_:]*#test_[A-Za-z0-9_]+).*$/\1/p' \
       "$1.plain"
-    # "1) name" (mocha, rspec, phpunit) also matches any numbered log line,
-    # which would show up in both runs and fake a "pre-existing" verdict.
-    # Only read it when the output carries one of those runners' markers.
     if grep -Eq '^[[:space:]]*[0-9]+ failing|^There (was|were) [0-9]+ failure|^Failures:' "$1.plain"; then
       sed -nE 's/^[[:space:]]*[0-9]+\) (.+)$/\1/p' "$1.plain"
     fi
   fi | sed -E 's/[[:space:]]*[[(][0-9.]+ ?(ms|s)[])]$//; s/[[:space:]]+[0-9.]+m?s$//; s/[[:space:]]+$//' | sort -u
 }
 
-run_suite() {   # $1 = label, $2 = log file; echoes the exit code
+run_suite() {
   echo "== running suite $1: $suite_cmd" >&2
-  ( eval "$suite_cmd" ) >"$2" 2>&1   # subshell: an `exit` in the command must not end this script
+  ( eval "$suite_cmd" ) >"$2" 2>&1
   echo $?
 }
 
@@ -106,11 +79,7 @@ stashed=1
 rc_before=$(run_suite "WITHOUT the fix" "$work/before.log")
 
 echo "== restoring fix changes"
-if ! git stash pop --index --quiet 2>/dev/null && ! git stash pop --quiet; then
-  stashed=0
-  die "could not restore the fix — it is STILL IN THE STASH ($(git stash list | head -1)). Recover with: git checkout -- ${fix_files[*]} && git stash pop. Cause: the suite rewrote a fix file (formatter, codegen, snapshot update)."
-fi
-stashed=0
+restore_fix || exit 2
 rc_after=$(run_suite "WITH the fix" "$work/after.log")
 
 failing_ids "$work/before.log" > "$work/before.ids"

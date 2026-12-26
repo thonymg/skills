@@ -1,31 +1,4 @@
 #!/usr/bin/env bash
-# Mechanically verifies fix-root's test-first rule: every test command must
-# fail WITHOUT the fix and pass WITH it (red -> green). No LLM self-report
-# involved — both states are replayed with git stash.
-#
-# Usage:
-#   verify-test-first.sh [--expect-red <regex>] [--repeat N] <test-cmd> [<test-cmd> ...] -- <fix-file> [...]
-#
-# <fix-file>... are the uncommitted paths that make up the fix itself (NOT the
-# test files). A deleted file counts.
-#
-# Several <test-cmd>: one per entry point that routes through the defect (the
-# callers mapped in step 6). A fix at the symptom turns one caller green and
-# leaves another red — that is a FAIL here, which is what proves root, not
-# symptom.
-#
-# --expect-red <regex>: each red output must match it (e.g. 'expected 80').
-#   Without it, a red run that never reached the code (import error, unresolved
-#   symbol at compile time) is rejected — red for the wrong reason.
-# --repeat N: for an intermittent bug. Red = at least one failure in N runs;
-#   green = N passes out of N, so a lucky green does not count.
-#
-# Exit codes: 0 = red->green confirmed for every command, 1 = test-first
-# violated, 2 = usage/environment error.
-#
-# Caveat: an untracked build cache (__pycache__, .tsbuildinfo, target/,
-# node_modules/.cache) survives the stash swap and can fake either run. Pass
-# commands that disable it (`python3 -B`, `jest --no-cache`, a clean build).
 set -u
 
 die() { echo "verify-test-first: $*" >&2; exit 2; }
@@ -61,17 +34,20 @@ done
 
 stashed=0
 log="$(mktemp)"
+restore_fix() {
+  stashed=0
+  git stash pop --index --quiet 2>/dev/null || git stash pop --quiet && return 0
+  echo "verify-test-first: could not restore the fix — it is STILL IN THE STASH ($(git stash list | head -1)). Recover with: git checkout -- ${fix_files[*]} && git stash pop. Cause: a test command rewrote a fix file (formatter, codegen, snapshot update)." >&2
+  return 1
+}
 cleanup() {
-  if [ "$stashed" -eq 1 ]; then
-    git stash pop --index --quiet 2>/dev/null || git stash pop --quiet 2>/dev/null
-  fi
+  local code=$?
   rm -f "$log"
+  [ "$stashed" -eq 0 ] || restore_fix || code=2
+  exit "$code"
 }
 trap cleanup EXIT
 
-# Runs $1 up to $repeat times into $log. Returns 0 if every run passed,
-# 1 at the first failure. Subshell: an `exit` in the command must not end
-# this script.
 run_all() {
   local i
   for i in $(seq 1 "$repeat"); do
@@ -96,8 +72,6 @@ for cmd in "${test_cmds[@]}"; do
   if [ -n "$expect_red" ]; then
     grep -Eq -- "$expect_red" "$log" || {
       echo "FAIL: red for the wrong reason — output does not match --expect-red '$expect_red'" >&2; exit 1; }
-  # Only signals that the TEST could not reach the code — never NameError or
-  # NoMethodError, which are often the bug itself (a typo, a call on nil).
   elif grep -Eq 'ImportError|ModuleNotFoundError|Cannot find module|TS2305|cannot find symbol|error\[E0425\]|uninitialized constant|\[build failed\]|\[setup failed\]' "$log"; then
     echo "FAIL: red for the wrong reason — missing symbol (import/compile error), not the bug." >&2
     echo "      Call code that exists before the fix, or pass --expect-red '<assertion text>' if this error IS the bug." >&2
@@ -106,11 +80,7 @@ for cmd in "${test_cmds[@]}"; do
 done
 
 echo "== restoring fix"
-if ! git stash pop --index --quiet 2>/dev/null && ! git stash pop --quiet; then
-  stashed=0
-  die "could not restore the fix — it is STILL IN THE STASH ($(git stash list | head -1)). Recover with: git checkout -- ${fix_files[*]} && git stash pop. Cause: a test command rewrote a fix file (formatter, codegen, snapshot update)."
-fi
-stashed=0
+restore_fix || exit 2
 
 for cmd in "${test_cmds[@]}"; do
   echo "== WITH the fix (expect GREEN x$repeat): $cmd"

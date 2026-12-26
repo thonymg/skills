@@ -1,12 +1,7 @@
-// eslint-plugin-svelte-strict: the rules eslint-plugin-svelte and the Svelte
-// compiler do not already cover. Each rule's meta.docs is the single source of
-// truth for references/rules.md (class gate|review, area, needs, since, fix).
-// Sections: runes/state · SvelteKit/typing/tests · shadcn-svelte · checklist.
 import {
   ICON_PACKAGES, attribute, barrelKind, base, calleeName, canonical, classTokens, declaratorOf, elementName, findVariable, iconLocals, inUiDir, isBrowserCheck, isFunction, isHooksServer, isIconSource, isLoadFile, isRemoteFile, isRuneCall, isScriptTs, isServerOnly, isSvelteModule, isTestFile, propsVariables, rootIdentifier, some, splitVariants, strict, uiImports, walk,
 } from './util.js';
 
-// ── runes, reactivity, state ─────────────────────────────────────────────────
 
 const rule = (docs, messages, create) => ({ meta: { type: 'problem', docs, messages, schema: [] }, create });
 
@@ -256,10 +251,6 @@ const runesRules = {
   ),
 };
 
-/**
- * Module-level state: `$state(…)` (and, when !stateOnly, reassigned `let`) at
- * module scope — a `.ts/.js` module, a `.svelte.*` module or `<script module>`.
- */
 function moduleState(context, report, stateOnly) {
   const sc = context.sourceCode;
   const isModuleScope = (scope) => scope.type === 'module' || (scope.type === 'global' && !context.filename.endsWith('.svelte'));
@@ -283,10 +274,8 @@ function inModuleScript(sc, node) {
   return open >= 0 && /<script\b[^>]*\b(module|context\s*=\s*["']module["'])/.test(before.slice(open, before.indexOf('>', open) + 1));
 }
 
-// ── SvelteKit, typing, tests ─────────────────────────────────────────────────
 
 
-/** Function bound to `export function <name>` / `export const <name> = fn`. */
 function exportedFunctions(program, name) {
   const out = [];
   for (const node of program.body) {
@@ -388,7 +377,6 @@ const kitRules = {
     { locals: '`locals` written outside `handle`: order-dependent and invisible to other loads. Set it in `hooks.server`.' },
     (context) => {
       if (isHooksServer(context.filename)) return {};
-      // `locals.x = …` or `event.locals.x = …`: `locals` somewhere in the object chain.
       const touchesLocals = (left) => {
         for (let m = left.object; m; m = m.type === 'MemberExpression' ? m.object : null) {
           if (m.type === 'Identifier') return m.name === 'locals';
@@ -499,12 +487,8 @@ const kitRules = {
   ),
 };
 
-// ── shadcn-svelte ────────────────────────────────────────────────────────────
-// shadcn-svelte rules, transcribed from the official skill's rules/*.md into
-// detectors. Active only when the project has a components.json; never on the
-// vendored ui folder itself.
 
-const shadcnRule = (docs, messages, create) => ({
+const buildShadcnRule = (docs, messages, create) => ({
   meta: { type: 'problem', docs: { class: 'gate', area: 'shadcn', needs: 'shadcn', ...docs }, messages, schema: [] },
   create: (context) => (inUiDir(context) || !strict(context).shadcn ? {} : create(context)),
 });
@@ -516,7 +500,6 @@ const COLOR_PREFIX = new RegExp(`^(?:${COLOR_UTIL})-`);
 const OVERLAYS = new Set(['dialog', 'sheet', 'popover', 'drawer', 'tooltip', 'dropdown-menu', 'alert-dialog', 'hover-card', 'context-menu', 'select']);
 const TOASTS = ['svelte-french-toast', '@zerodevx/svelte-toast', 'svelte-toasts', 'svelte-toast', '@svelte-put/toast'];
 
-/** Visitor over every element's class attribute: cb(el, attr, tokens). */
 const onClass = (cb) => ({
   SvelteElement(el) {
     const attr = attribute(el, 'class');
@@ -542,7 +525,7 @@ function descendants(el, pred) {
 const hasAttr = (el, name) => el.startTag.attributes.some((a) => (a.type === 'SvelteAttribute' || a.type === 'SvelteShorthandAttribute') && a.key.name === name);
 
 const shadcnRules = {
-  'shadcn-no-space-utils': shadcnRule(
+  'shadcn-no-space-utils': buildShadcnRule(
     { description: 'No `space-x-*`/`space-y-*`: use `flex` + `gap-*`', fix: '`flex flex-col gap-4` instead of `space-y-4`.' },
     { space: '`{{token}}`: use `flex` (or `flex flex-col`) with `gap-*`.' },
     (context) => onClass((el, attr, tokens) => {
@@ -550,7 +533,7 @@ const shadcnRules = {
     }),
   ),
 
-  'shadcn-size-truncate': shadcnRule(
+  'shadcn-size-truncate': buildShadcnRule(
     { description: 'Shorthands: `size-*` for equal width/height, `truncate` for the ellipsis triplet', fix: '`size-10` / `truncate`.' },
     { size: '`{{w}} {{h}}`: use `size-{{n}}`.', truncate: 'Use `truncate` instead of overflow-hidden + text-ellipsis + whitespace-nowrap.' },
     (context) => onClass((el, attr, tokens) => {
@@ -568,7 +551,7 @@ const shadcnRules = {
     }),
   ),
 
-  'shadcn-semantic-colors': shadcnRule(
+  'shadcn-semantic-colors': buildShadcnRule(
     { description: 'Semantic color tokens only: no palette colors, no `dark:` color overrides', fix: '`bg-primary`, `text-muted-foreground`, `border-destructive`… (theme in the CSS variables).' },
     { raw: '`{{token}}` is a raw color: use a semantic token (bg-primary, text-muted-foreground…).', dark: '`{{token}}`: no manual `dark:` color override, semantic tokens already switch.' },
     (context) => onClass((el, attr, tokens) => {
@@ -580,7 +563,7 @@ const shadcnRules = {
     }),
   ),
 
-  'shadcn-no-overlay-z': shadcnRule(
+  'shadcn-no-overlay-z': buildShadcnRule(
     { description: 'Overlay components manage their own stacking', fix: 'Remove the `z-*` class.' },
     { z: '`{{token}}` on `{{name}}`: overlays handle their own z-index.' },
     (context) => {
@@ -593,7 +576,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-class-cn': shadcnRule(
+  'shadcn-class-cn': buildShadcnRule(
     { description: 'Conditional classes go through `cn()` (or a clsx array), not string interpolation', fix: "`class={cn('base', cond && 'extra')}`." },
     { cn: 'Conditional class built by string interpolation: use `cn()` or a class array.' },
     (context) => ({
@@ -608,7 +591,7 @@ const shadcnRules = {
     }),
   ),
 
-  'shadcn-item-in-group': shadcnRule(
+  'shadcn-item-in-group': buildShadcnRule(
     { description: '`Item` always sits inside its `Group` (Select, DropdownMenu, Command, ContextMenu)', fix: 'Wrap items in `X.Group`.' },
     { group: '`{{name}}` must be inside `{{group}}`.' },
     (context) => {
@@ -625,7 +608,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-overlay-title': shadcnRule(
+  'shadcn-overlay-title': buildShadcnRule(
     { description: 'Dialog, Sheet, Drawer and AlertDialog content needs a Title (accessibility)', fix: 'Add `X.Title` (with `class="sr-only"` if visually hidden).' },
     { title: '`{{name}}` has no `{{title}}`: screen readers cannot announce it.' },
     (context) => {
@@ -643,7 +626,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-tabs-trigger-in-list': shadcnRule(
+  'shadcn-tabs-trigger-in-list': buildShadcnRule(
     { description: '`Tabs.Trigger` must be inside `Tabs.List`', fix: 'Wrap triggers in `Tabs.List`.' },
     { list: '`Tabs.Trigger` outside `Tabs.List`.' },
     (context) => {
@@ -657,7 +640,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-avatar-fallback': shadcnRule(
+  'shadcn-avatar-fallback': buildShadcnRule(
     { description: '`Avatar` always has an `Avatar.Fallback`', fix: 'Add `<Avatar.Fallback>` for when the image fails.' },
     { fallback: '`Avatar.Root` without `Avatar.Fallback`.' },
     (context) => {
@@ -671,7 +654,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-button-no-loading-prop': shadcnRule(
+  'shadcn-button-no-loading-prop': buildShadcnRule(
     { description: '`Button` has no loading prop: compose `Spinner` + `disabled`', fix: '`<Button disabled={pending}><Spinner data-icon="inline-start" />Save</Button>`.' },
     { loading: '`Button` has no `{{prop}}` prop: render a `Spinner` inside and set `disabled`.' },
     (context) => {
@@ -685,7 +668,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-inputgroup-controls': shadcnRule(
+  'shadcn-inputgroup-controls': buildShadcnRule(
     { description: 'Inside `InputGroup` use `InputGroup.Input`/`InputGroup.Textarea`', fix: 'Replace `Input` by `InputGroup.Input`.' },
     { control: '`{{name}}` inside `InputGroup.Root`: use `InputGroup.{{part}}`.' },
     (context) => {
@@ -702,7 +685,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-field-state-pair': shadcnRule(
+  'shadcn-field-state-pair': buildShadcnRule(
     { description: 'Field state is set on both sides: `data-invalid` on `Field` + `aria-invalid` on the control (same for disabled)', fix: 'Set both attributes from the same condition.' },
     { pair: '`{{have}}` on `{{where}}` without `{{missing}}` on {{other}}.' },
     (context) => {
@@ -731,7 +714,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-button-icon': shadcnRule(
+  'shadcn-button-icon': buildShadcnRule(
     { description: 'Icons in a labelled `Button` carry `data-icon` and no sizing classes', fix: '`<SearchIcon data-icon="inline-start" />` without `size-4`.' },
     { dataIcon: 'Icon in a labelled `Button` needs `data-icon="inline-start|inline-end"`.', size: 'No sizing class (`{{token}}`) on icons inside components: the component sizes them.' },
     (context) => {
@@ -754,7 +737,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-icon-library': shadcnRule(
+  'shadcn-icon-library': buildShadcnRule(
     { description: 'Icons come from the `iconLibrary` set in components.json', fix: 'Import from the configured icon package.' },
     { lib: '`{{src}}` is not the configured icon library (`{{lib}}`: {{pkgs}}).' },
     (context) => {
@@ -772,7 +755,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-imports': shadcnRule(
+  'shadcn-imports': buildShadcnRule(
     { description: 'ui imports use the components.json alias; multi-part = `import * as X`, single = `import { X }`', fix: "`import * as Dialog from '<ui alias>/dialog'`, `import { Button } from '<ui alias>/button'`." },
     { alias: '`{{src}}`: import ui components through the `{{alias}}` alias.', ns: '`{{folder}}` exports a single component: `import { … }`, not `import * as`.', named: '`{{folder}}` is multi-part: `import * as X from …` and use `X.{{name}}`.' },
     (context) => {
@@ -795,7 +778,7 @@ const shadcnRules = {
     },
   ),
 
-  'shadcn-toast-sonner': shadcnRule(
+  'shadcn-toast-sonner': buildShadcnRule(
     { description: 'Toasts use `svelte-sonner`', fix: "`import { toast } from 'svelte-sonner'` + the ui Sonner component." },
     { toast: '`{{src}}`: use `toast()` from `svelte-sonner`.' },
     (context) => ({
@@ -803,7 +786,7 @@ const shadcnRules = {
     }),
   ),
 
-  'shadcn-skeleton': shadcnRule(
+  'shadcn-skeleton': buildShadcnRule(
     { description: 'Loading placeholders use `Skeleton`, not `animate-pulse`', fix: '`<Skeleton class="h-4 w-32" />`.' },
     { pulse: '`animate-pulse` placeholder: use the `Skeleton` component.' },
     (context) => {
@@ -819,11 +802,6 @@ export const rules = { ...runesRules, ...kitRules, ...shadcnRules };
 
 export default { meta: { name: 'eslint-plugin-svelte-strict' }, rules };
 
-/**
- * Review-only checks: real problems that no script can decide (P8). They are
- * printed in report.md as a checklist when `svs route` says they apply.
- * `when` uses the same tags as `svs route`.
- */
 export const checklist = [
   { id: 'state-raw', when: 'svelte', text: 'Large objects that are only ever reassigned (API responses) use `$state.raw`, not deep `$state`.' },
   { id: 'untrack', when: 'svelte', text: 'Every value read inside an effect is meant to re-trigger it; otherwise `untrack(…)` it.' },

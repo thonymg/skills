@@ -1,4 +1,3 @@
-// Shared helpers for the svelte-strict ESLint rules. No rule logic here.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -8,7 +7,6 @@ export const RUNES = new Set([
   '$props', '$props.id', '$bindable', '$inspect', '$inspect.trace', '$host',
 ]);
 
-/** `foo` → 'foo', `a.b` → 'a.b', anything else → null. */
 export function calleeName(call) {
   const c = call?.callee;
   if (!c) return null;
@@ -25,7 +23,6 @@ export const isRuneCall = (node, ...names) =>
 export const isFunction = (n) =>
   n && (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression' || n.type === 'FunctionDeclaration');
 
-/** Depth-first walk over child nodes using the parser's visitor keys. */
 export function walk(node, visit, keys, { skipFunctions = false } = {}) {
   if (!node || typeof node.type !== 'string') return;
   if (visit(node) === false) return;
@@ -54,20 +51,14 @@ export function findVariable(scope, name) {
   return null;
 }
 
-/** Root identifier of `a.b.c` / `a[0].b` / `a`. */
 export function rootIdentifier(node) {
   let n = node;
   while (n && (n.type === 'MemberExpression' || n.type === 'ChainExpression')) n = n.type === 'ChainExpression' ? n.expression : n.object;
   return n?.type === 'Identifier' ? n : null;
 }
 
-/** Declarator node that created a variable (or null). */
 export const declaratorOf = (variable) => variable?.defs?.[0]?.type === 'Variable' ? variable.defs[0].node : null;
 
-/**
- * Props of the component: Map<variable, {bindable:boolean}> for every local
- * binding created by `let {...} = $props()` or `let props = $props()`.
- */
 export function propsVariables(sourceCode) {
   const out = new Map();
   walk(sourceCode.ast, (n) => {
@@ -101,7 +92,6 @@ export function isBrowserCheck(test) {
   return false;
 }
 
-// ── files ────────────────────────────────────────────────────────────────────
 export const base = (filename) => path.basename(filename);
 export const isSvelteFile = (f) => f.endsWith('.svelte');
 export const isSvelteModule = (f) => /\.svelte\.(ts|js)$/.test(f);
@@ -112,7 +102,6 @@ export const isLoadFile = (f) => /(^|[\\/])\+(page|layout)(\.server)?\.[jt]s$/.t
 export const isScriptTs = (sourceCode, filename) =>
   /\.ts$/.test(filename) || /<script\b[^>]*\blang\s*=\s*["']ts["']/.test(sourceCode.text);
 
-/** Server-only per SvelteKit: *.server.*, hooks.server, +server, server/ dirs. */
 export function isServerOnly(filename, kitMajor = 2) {
   const f = filename.split(path.sep).join('/');
   if (/\.server\.[jt]s$/.test(f) || /(^|\/)\+server\.[jt]s$/.test(f) || /\.remote\.[jt]s$/.test(f)) return true;
@@ -124,7 +113,6 @@ export function strict(context) {
   return context.settings?.svelteStrict ?? {};
 }
 
-// ── shadcn helpers ───────────────────────────────────────────────────────────
 export const ICON_PACKAGES = {
   lucide: ['@lucide/svelte', 'lucide-svelte'],
   tabler: ['@tabler/icons-svelte'],
@@ -136,18 +124,11 @@ export const ICON_PACKAGES = {
 export const ALL_ICON_PACKAGES = Object.values(ICON_PACKAGES).flat();
 export const isIconSource = (src) => ALL_ICON_PACKAGES.some((p) => src === p || src.startsWith(`${p}/`));
 
-/** True when the file belongs to the shadcn ui folder itself (vendored source). */
 export function inUiDir(context) {
   const ui = strict(context).shadcn?.uiDir;
   return !!ui && path.resolve(context.filename).startsWith(path.resolve(ui) + path.sep);
 }
 
-/**
- * Map local import name → { folder, part|null } for imports from the ui alias.
- * `import * as Dialog from '$lib/components/ui/dialog'` → Dialog → {folder:'dialog', ns:true}
- * `import { Button } from '$lib/components/ui/button'` → Button → {folder:'button', imported:'Button'}
- */
-/** Top-level statements, including those inside `<script>` blocks of a .svelte file. */
 export const statements = (ast) => ast.body.flatMap((n) => (n.type === 'SvelteScriptElement' ? n.body : [n]));
 
 export function uiImports(sourceCode, alias) {
@@ -167,7 +148,6 @@ export function uiImports(sourceCode, alias) {
   return map;
 }
 
-/** Local names imported from any known icon package. */
 export function iconLocals(sourceCode) {
   const names = new Set();
   for (const node of statements(sourceCode.ast)) {
@@ -176,7 +156,6 @@ export function iconLocals(sourceCode) {
   return names;
 }
 
-/** `Dialog.Content` → 'dialog.Content', `Button` → 'button.Button', null otherwise. */
 export function canonical(el, imports) {
   if (el?.type !== 'SvelteElement' || el.kind !== 'component') return null;
   const n = el.name;
@@ -201,7 +180,6 @@ export const elementName = (el) => {
 export const attribute = (el, name) =>
   el.startTag.attributes.find((a) => a.type === 'SvelteAttribute' && a.key.name === name);
 
-/** Static class tokens from `class="..."` and string literals inside `class={...}`. */
 export function classTokens(attr) {
   const out = [];
   const add = (s) => s.split(/\s+/).filter(Boolean).forEach((t) => out.push(t));
@@ -224,7 +202,6 @@ export function classTokens(attr) {
   return out;
 }
 
-/** `md:hover:bg-red-500` → { variants:['md','hover'], util:'bg-red-500' } (brackets respected). */
 export function splitVariants(token) {
   const parts = [];
   let depth = 0, cur = '';
@@ -237,7 +214,6 @@ export function splitVariants(token) {
 }
 
 const barrelCache = new Map();
-/** 'multi' | 'single' | null (unknown) from the ui folder's index file on disk. */
 export function barrelKind(uiDir, folder) {
   const key = `${uiDir}/${folder}`;
   if (!barrelCache.has(key)) {

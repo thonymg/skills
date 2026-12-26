@@ -38,12 +38,13 @@ are not blocking (baseline); they show up in `svs legacy-report`.
 
 ### Classes with state
 
+In `counter.svelte.ts`:
+
 ```ts
-// counter.svelte.ts
 export class Counter {
   count = $state(0);
   double = $derived(this.count * 2);
-  increment = () => { this.count++; }; // arrow: `this` survives being passed as a callback
+  increment = () => { this.count++; };
 }
 ```
 
