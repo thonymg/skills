@@ -63,13 +63,22 @@ async function startApp(app, root) {
   const env = { ...process.env, PORT: String(port) };
   if (await hasAnswer(url)) die(2, `gate use: ${url} already answers before the app starts — stop that server, or put $PORT in app.url`);
   const child = spawn('bash', ['-c', app.start], { cwd: root, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  process.once('exit', () => stopGroup(child));
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit(130));
+  const handleExit = () => process.exit(130);
+  let isStopped = false;
+  const stop = () => {
+    if (isStopped) return;
+    isStopped = true;
+    process.off('exit', stop);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, handleExit);
+    stopGroup(child);
+  };
+  process.once('exit', stop);
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, handleExit);
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => { output = (output + d).slice(-2_000); });
   const end = Date.now() + START_MS;
   while (!(await hasAnswer(url))) {
-    if (child.exitCode !== null || Date.now() > end) die(2, `gate use: the app did not answer on ${url}\n${output}`);
+    if (child.exitCode !== null || Date.now() > end) { stop(); die(2, `gate use: the app did not answer on ${url}\n${output}`); }
     await pause(100);
   }
   const reset = () => {
@@ -77,7 +86,7 @@ async function startApp(app, root) {
     const r = spawnSync('bash', ['-c', app.reset], { cwd: root, env, encoding: 'utf8' });
     if (r.status !== 0) die(2, `gate use: app.reset failed\n${r.stdout}${r.stderr}`);
   };
-  return { url, reset };
+  return { url, reset, stop };
 }
 
 async function openSocket(url) {
@@ -99,7 +108,8 @@ async function openSocket(url) {
     waiting.set(++id, { resolve, reject });
     socket.send(JSON.stringify({ id, method, params, sessionId }));
   });
-  return { send, listeners };
+  const closeSocket = () => { try { socket.close(); } catch {} };
+  return { send, listeners, closeSocket };
 }
 
 async function openChrome({ isVisible = false } = {}) {
@@ -109,7 +119,16 @@ async function openChrome({ isVisible = false } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-use-'));
   const child = spawn(binary, [...(isVisible ? [] : ['--headless=new']), '--enable-blink-features=ComputedAccessibilityInfo', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-proxy-server',
     '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE *.localhost , EXCLUDE 127.0.0.1 , EXCLUDE ::1', '--window-size=1280,800', 'about:blank'], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
-  const close = () => { stopGroup(child); fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); };
+  let isClosed = false;
+  let closeSocket = () => {};
+  const close = () => {
+    if (isClosed) return;
+    isClosed = true;
+    process.off('exit', close);
+    closeSocket();
+    stopGroup(child);
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  };
   process.once('exit', close);
   let output = '';
   const address = await new Promise((resolve) => {
@@ -117,8 +136,26 @@ async function openChrome({ isVisible = false } = {}) {
     child.once('exit', () => resolve());
     child.stderr.on('data', (d) => { output += d; const m = output.match(/ws:\/\/\S+/); if (m) { clearTimeout(timer); resolve(m[0]); } });
   });
-  if (!address) die(2, `gate use: Chrome did not start\n${output.slice(-600)}`);
-  return { ...(await openSocket(address)), profile, child };
+  if (!address) { close(); die(2, `gate use: Chrome did not start\n${output.slice(-600)}`); }
+  let socketApi;
+  try {
+    socketApi = await openSocket(address);
+  } catch (error) {
+    close();
+    throw error;
+  }
+  closeSocket = socketApi.closeSocket;
+  return { ...socketApi, profile, child, close };
+}
+
+async function startSession(app, root, chromeOptions = {}) {
+  const [serverResult, chromeResult] = await Promise.allSettled([startApp(app, root), openChrome(chromeOptions)]);
+  if (serverResult.status === 'fulfilled' && chromeResult.status === 'fulfilled') {
+    return { server: serverResult.value, chrome: chromeResult.value };
+  }
+  if (chromeResult.status === 'fulfilled') chromeResult.value.close();
+  if (serverResult.status === 'fulfilled') serverResult.value.stop();
+  throw serverResult.status === 'rejected' ? serverResult.reason : chromeResult.reason;
 }
 
 const PAGE_REACH = `function (x, y) { const top = this.getRootNode().elementFromPoint(x, y);
@@ -257,21 +294,31 @@ async function runJourney(chrome, { url, id, steps, proofDir }) {
 
 export async function runFeatures({ app, features }, ids, { root, proofDir }) {
   fs.mkdirSync(proofDir, { recursive: true });
-  const [server, chrome] = await Promise.all([startApp(app, root), openChrome()]);
-  const results = [];
-  for (const id of ids) {
-    server.reset();
-    results.push(await runJourney(chrome, { url: server.url, id, steps: features[id].steps, proofDir }));
+  const { server, chrome } = await startSession(app, root);
+  try {
+    const results = [];
+    for (const id of ids) {
+      server.reset();
+      results.push(await runJourney(chrome, { url: server.url, id, steps: features[id].steps, proofDir }));
+    }
+    return results;
+  } finally {
+    chrome.close();
+    server.stop();
   }
-  return results;
 }
 
 export async function listPageElements(app, route, root) {
-  const [server, chrome] = await Promise.all([startApp(app, root), openChrome()]);
-  server.reset();
-  const page = await openPage(chrome);
-  await page.play.open(new URL(route, server.url).href);
-  return [...page.errors, ...(await page.listElements())];
+  const { server, chrome } = await startSession(app, root);
+  try {
+    server.reset();
+    const page = await openPage(chrome);
+    await page.play.open(new URL(route, server.url).href);
+    return [...page.errors, ...(await page.listElements())];
+  } finally {
+    chrome.close();
+    server.stop();
+  }
 }
 
 const PAGE_RECORD = `
@@ -335,13 +382,17 @@ async function registerRecorder(chrome, { url, route, draftFile }) {
 }
 
 const getPageStatus = (socketPath, url) => new Promise((resolve) => {
-  http.get({ socketPath, path: new URL('page', url).pathname }, (response) => { response.resume(); resolve(response.statusCode); }).on('error', () => resolve(503));
+  http.get({ socketPath, path: new URL('page', url).pathname }, (response) => {
+    response.resume();
+    resolve(response.statusCode);
+  }).on('error', (error) => resolve(error.code === 'ENOENT' || error.code === 'ECONNREFUSED' ? 503 : 0));
 });
 
-export function sendLines(stream, write) {
+export function sendLines(stream, write, timeoutInMs = START_MS) {
   readline.createInterface({ input: stream }).on('line', async (line) => {
     const [, socket, url] = /--unix-socket (\S+) (http:\S+\/)/.exec(line) ?? [];
-    while (socket && (await getPageStatus(socket.replace(/^~/, os.homedir()), url)) === 503) await pause(50);
+    const deadline = Date.now() + timeoutInMs;
+    while (socket && Date.now() <= deadline && (await getPageStatus(socket.replace(/^~/, os.homedir()), url)) === 503) await pause(50);
     write(line);
   });
 }
@@ -349,15 +400,24 @@ export function sendLines(stream, write) {
 export async function openLive(app, route, { root, draftFile }) {
   const shoulder = findShoulder();
   fs.mkdirSync(path.dirname(draftFile), { recursive: true });
-  const [server, chrome] = await Promise.all([startApp(app, root), openChrome({ isVisible: !process.env.GATE_HEADLESS })]);
-  server.reset();
-  await registerRecorder(chrome, { url: server.url, route, draftFile });
-  console.log(`gate use: what is done in this window is written to ${path.relative(root, draftFile)}`);
-  const share = spawn(shoulder, ['browser', '-y', '-tabs', 'all', '-name', `gate-${process.pid}`], { cwd: root, env: { ...process.env, SHOULDER: '', SHOULDER_CHROME_DIR: chrome.profile }, stdio: ['inherit', process.stdout.isTTY ? 'inherit' : 'pipe', 'inherit'] });
-  if (share.stdout) sendLines(share.stdout, console.log);
-  process.once('exit', () => share.kill());
-  await new Promise((resolve) => { for (const child of [share, chrome.child]) child.once('exit', resolve); });
-  return 0;
+  const { server, chrome } = await startSession(app, root, { isVisible: !process.env.GATE_HEADLESS });
+  let share = null;
+  const stopShare = () => { try { share?.kill(); } catch {} };
+  try {
+    server.reset();
+    await registerRecorder(chrome, { url: server.url, route, draftFile });
+    console.log(`gate use: what is done in this window is written to ${path.relative(root, draftFile)}`);
+    share = spawn(shoulder, ['browser', '-y', '-tabs', 'all', '-name', `gate-${process.pid}`], { cwd: root, env: { ...process.env, SHOULDER: '', SHOULDER_CHROME_DIR: chrome.profile }, stdio: ['inherit', process.stdout.isTTY ? 'inherit' : 'pipe', 'inherit'] });
+    if (share.stdout) sendLines(share.stdout, console.log);
+    process.once('exit', stopShare);
+    await new Promise((resolve) => { for (const child of [share, chrome.child]) child.once('exit', resolve); });
+    return 0;
+  } finally {
+    process.off('exit', stopShare);
+    stopShare();
+    chrome.close();
+    server.stop();
+  }
 }
 
 export const PLAYWRIGHT = { tests: 'e2e/journeys.e2e.ts', config: 'playwright.config.ts' };

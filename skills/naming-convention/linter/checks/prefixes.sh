@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec perl "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/nc-lint.pl" "${1:-.}" --only prefixes --no-color
+exec perl "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/nc-lint.pl" --only prefixes --no-color "$@"

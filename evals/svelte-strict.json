@@ -1,6 +1,6 @@
 {
   "skill": "svelte-strict",
-  "description": "Éval du skill svelte-strict. Sans fixture (workspace vide, pas de node_modules) : ces cas ne testent que le DÉCLENCHEMENT et la NON-FABRICATION — le modèle ne doit jamais prétendre qu'un gate svs est passé alors qu'aucun projet n'existe. La conformité du code produit est mesurée par les gates eux-mêmes (tests/run-svelte-strict-tests.sh), pas par des regex sur la réponse. Des cas avec fixture demandent un projet Svelte installé (node_modules) et les skills fix-root + naming-convention à côté : à ajouter quand run-evals.py saura installer des skills voisins. Les patterns interdits visent du code (`on:click=`), jamais une phrase qui explique l'interdit.",
+  "description": "Éval du skill svelte-strict. Sans fixture (workspace vide, pas de node_modules) : ces cas ne testent que le DÉCLENCHEMENT et la NON-FABRICATION — le modèle ne doit jamais prétendre qu'un gate svs est passé alors qu'aucun projet n'existe. La conformité du code produit est mesurée par les gates eux-mêmes (tests/run-svelte-strict-tests.sh) et par le cas avec fixture svelte-app (requires_skills installe fix-root, naming-convention et strict-core). Les patterns interdits visent du code (`on:click=`), jamais une phrase qui explique l'interdit.",
   "cases": [
     {
       "id": "trigger-runes-component",

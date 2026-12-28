@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createCore, die, posix, readJSON, sha, sortKeys, writeJSON } from '../../strict-core/lib/core.mjs';
 import { findComments, formatComment } from '../../strict-core/lib/comments.mjs';
 import { buildArchitecture, buildMatcher, buildViolationKey, findViolations, formatViolation, listFolderImports, listMutualImports, validateArchitecture } from './architecture.mjs';
-import { findSpecialists, listProjectChecks, runSpecialist, startSpecialist, validateSpecialist } from './project.mjs';
+import { findSpecialists, getSpecialistKind, listProjectChecks, runSpecialist, startSpecialist, validateSpecialist, validateSpecialistKind } from './project.mjs';
 import { executeSwarm } from './swarm.mjs';
 import { PLAYWRIGHT, buildPlaywrightConfig, buildPlaywrightTests, isPlaywrightFresh, listPageElements, openLive, runFeatures, validateUsage } from './usage.mjs';
 
@@ -30,7 +30,7 @@ const OPTIONS = {
   kinds: ['task'],
   isScopeAdvisory: true,
   taskDocuments: ['checks.json', 'spec.md', 'live.json', 'proof'],
-  stateExtra: { lock: null, specialists: [], doors: null, ratchet: [], architecture: null, architectureApproved: null, usage: {}, usageApproved: null },
+  stateExtra: { lock: null, specialists: [], specialistKind: 'feature', doors: null, ratchet: [], architecture: null, architectureApproved: null, usage: {}, usageApproved: null },
   suppressionRe: /eslint-disable|oxlint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|# noqa|# type: ignore|\/\/\s*nolint|rubocop:disable|\b(it|test|describe)\.(skip|only|todo)\(/,
   protectedRe: /(^|\/)(\.oxlintrc[^/]*|oxlint\.config\.[cm]?[jt]s|\.eslintrc[^/]*|eslint\.config\.[cm]?[jt]s|tsconfig[^/]*\.json|\.golangci\.ya?ml|\.rubocop\.yml|\.nc-lint[^/]*)$|(^|\/)vocabulary\/custom\.md$/,
 };
@@ -153,27 +153,30 @@ function startSpecialists(args) {
   const kind = core.takeFlag(args, '--kind') ?? 'feature';
   const files = core.takeList(args, '--files');
   const scope = args.filter((a) => !a.startsWith('--'));
-  if (!scope.length || !core.inGit()) return [];
+  validateSpecialistKind(kind);
+  if (!scope.length || !core.inGit()) return { specialists: [], kind };
   const specialists = listSpecialists({ scope, files: listFiles() });
-  for (const specialist of specialists) {
+  const mapped = specialists.map((specialist) => ({ specialist, kind: getSpecialistKind(specialist, kind) }));
+  for (const { specialist, kind: specialistKind } of mapped) {
     const inner = files.map((f) => path.posix.relative(specialist.dir, f)).filter((f) => !f.startsWith('..'));
-    const exit = startSpecialist(ROOT, specialist, { kind, files: inner });
+    const exit = startSpecialist(ROOT, specialist, { kind: specialistKind, files: inner });
     if (exit) die(exit, `gate start: ${specialist.skill} did not start, so nothing was started: fix the line above`);
   }
-  return specialists;
+  return { specialists, kind };
 }
 
 function startTask(args) {
   const isResumed = args.includes('--resume');
-  const { task: earlier, specialists: attached } = core.loadState();
+  const { task: earlier, specialists: attached, specialistKind: earlierKind } = core.loadState();
   if (isResumed) for (const specialist of attached) runSpecialist(ROOT, specialist, ['start', '--resume'], { stdio: 'inherit' });
   else if (earlier?.open) renderStatus();
-  const specialists = isResumed || earlier?.open ? attached : startSpecialists(args);
+  const { specialists, kind: specialistKind } = isResumed || earlier?.open ? { specialists: attached, kind: earlierKind ?? 'feature' } : startSpecialists(args);
   const code = core.cmdStart([...args, '--kind', 'task'], { requireEnv: false });
   if (isResumed) return code;
   fs.rmSync(CHECKLIST, { force: true });
   const s = core.loadState();
   s.specialists = specialists;
+  s.specialistKind = specialistKind;
   addProjectChecks(s.task);
   createDraft();
   s.ratchet = loadPermanent().map((c) => ({ ...c, hash: calculateFilesHash(c.files) }));
@@ -345,22 +348,33 @@ async function processApproval() {
   return 0;
 }
 
+function findOxlintBin(startDir) {
+  for (let dir = startDir; ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, 'node_modules', '.bin', 'oxlint');
+    if (fs.existsSync(candidate)) return { bin: candidate, modulesDir: path.join(dir, 'node_modules') };
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
 function validateLint(task) {
   const config = LINT_CONFIGS.find((f) => fs.existsSync(getPath(f)));
   const files = core.changedFiles(task).filter((f) => CODE_RE.test(f) && fs.existsSync(getPath(f)));
   if (!config || !files.length) return { name: 'lint', ok: true, detail: config ? [] : ['not checked: no oxlint config'] };
-  const bin = getPath('node_modules/.bin/oxlint');
-  if (!fs.existsSync(bin)) return { name: 'lint', ok: false, detail: [`${config} present but oxlint is not installed`] };
+  const found = findOxlintBin(ROOT);
+  if (!found) return { name: 'lint', ok: false, detail: [`${config} present but oxlint is not installed`] };
+  const { bin, modulesDir } = found;
   const runLint = (dir, targets) => {
     if (!targets.length) return [];
     const r = spawnSync(bin, ['-f', 'unix', ...targets], { cwd: dir, encoding: 'utf8', maxBuffer: 64 << 20 });
-    const found = (r.stdout ?? '').split('\n').map((l) => l.match(/^(.+?):(\d+):\d+: (.*)$/)).filter(Boolean)
+    const items = (r.stdout ?? '').split('\n').map((l) => l.match(/^(.+?):(\d+):\d+: (.*)$/)).filter(Boolean)
       .map(([, file, line, message]) => ({ file, line, message, text: fs.readFileSync(path.join(dir, file), 'utf8').split('\n')[line - 1]?.trim() }));
-    if (r.status !== 0 && !found.length) die(2, `gate lint: oxlint failed\n${r.stdout}${r.stderr}`);
-    return found;
+    if (r.status !== 0 && !items.length) die(2, `gate lint: oxlint failed\n${r.stdout}${r.stderr}`);
+    return items;
   };
   const before = core.withBaselineWorktree(task, (dir) => {
     fs.copyFileSync(getPath(config), path.join(dir, config));
+    const targetModules = path.join(dir, 'node_modules');
+    if (!fs.existsSync(targetModules) && fs.existsSync(modulesDir)) fs.symlinkSync(modulesDir, targetModules, 'dir');
     return runLint(dir, files.filter((f) => fs.existsSync(path.join(dir, f))));
   }, ['node_modules']);
   if (!before) return { name: 'lint', ok: false, detail: ['cannot create the baseline worktree'] };
@@ -479,12 +493,14 @@ async function executeUse(args) {
 
 function addLateSpecialists(s, task) {
   const files = core.changedFiles(task).filter((f) => fs.existsSync(getPath(f)));
-  if (!files.length) return;
+  if (!files.length) return [];
   const isAttached = (found) => s.specialists.some(({ skill, dir }) => skill === found.skill && dir === found.dir);
+  const failures = [];
   for (const specialist of listSpecialists({ scope: ['**'], files }).filter((found) => !isAttached(found))) {
-    if (!startSpecialist(ROOT, specialist, { kind: 'feature', task })) s.specialists.push(specialist);
-    else console.error(`gate finish: ${specialist.skill} did not start in ${specialist.dir}`);
+    if (!startSpecialist(ROOT, specialist, { kind: s.specialistKind ?? 'feature', task })) s.specialists.push(specialist);
+    else failures.push({ name: specialist.skill, ok: false, detail: [`did not start in ${specialist.dir} — run its doctor/env and retry`] });
   }
+  return failures;
 }
 
 async function executeFinish() {
@@ -492,7 +508,7 @@ async function executeFinish() {
   const task = core.openTask(s);
   const { product, lines, size } = calculateChange(s, task);
   const doors = findDoors(s, task);
-  addLateSpecialists(s, task);
+  const lateFailures = addLateSpecialists(s, task);
   const shared = core.commonChecks(s, task, { verifiable: () => false, toolWritten: (f) => f === PERMANENT || (fs.existsSync(getPath(f)) && isGenerated(f)), namable: /\.((m|c)?(j|t)sx?|py|rb|go|svelte)$/ })
     .filter((c) => c.name !== 'verified' && c.name !== 'steps');
   const checks = [
@@ -504,6 +520,7 @@ async function executeFinish() {
     validateLint(task),
     await validateUse(s, task, size),
     ...shared,
+    ...lateFailures,
   ];
   const isReady = checks.every((c) => c.ok) && core.waivers().every((w) => w.validated);
   checks.push(...s.specialists.filter(({ skill }) => !core.waived('specialist', skill)).map((specialist) => validateSpecialist(ROOT, specialist, isReady)));

@@ -220,22 +220,29 @@ var AppScope = newAnalyzer("appscope",
 				return
 			}
 			for i := len(stack) - 2; i >= 0; i-- {
-				lit, ok := stack[i].(*ast.FuncLit)
-				if !ok {
-					continue
-				}
-				declaredInside := obj.Pos() >= lit.Pos() && obj.Pos() <= lit.End()
-				if isTxCallback(pass, lit, stack[:i]) {
-					if !declaredInside {
-						pass.Reportf(id.Pos(), "%s is used inside RunInTransaction: use the txApp argument (the outer app waits for the write lock held by this transaction)", id.Name)
+				switch fn := stack[i].(type) {
+				case *ast.FuncLit:
+					declaredInside := obj.Pos() >= fn.Pos() && obj.Pos() <= fn.End()
+					if isTxCallback(pass, fn, stack[:i]) {
+						if !declaredInside {
+							pass.Reportf(id.Pos(), "%s is used inside RunInTransaction: use the txApp argument (the outer app waits for the write lock held by this transaction)", id.Name)
+						}
+						return
 					}
-					return
-				}
-				if eventParam(pass.TypesInfo, lit.Type) != nil {
-					if !declaredInside {
-						pass.Reportf(id.Pos(), "captured %s used in a handler: use e.App (the handler may run inside a transaction)", id.Name)
+					if eventParam(pass.TypesInfo, fn.Type) != nil {
+						if !declaredInside {
+							pass.Reportf(id.Pos(), "captured %s used in a handler: use e.App (the handler may run inside a transaction)", id.Name)
+						}
+						return
 					}
-					return
+				case *ast.FuncDecl:
+					if eventParam(pass.TypesInfo, fn.Type) != nil {
+						declaredInside := obj.Pos() >= fn.Pos() && obj.Pos() <= fn.End()
+						if !declaredInside {
+							pass.Reportf(id.Pos(), "captured %s used in a handler: use e.App (the handler may run inside a transaction)", id.Name)
+						}
+						return
+					}
 				}
 			}
 		})
@@ -339,19 +346,65 @@ var FSClose = newAnalyzer("fsclose",
 					body = f.Body
 				}
 			}
-			closed := false
+			if body == nil {
+				return
+			}
+			earliestReturn := token.NoPos
 			ast.Inspect(body, func(m ast.Node) bool {
-				if c, ok := m.(*ast.CallExpr); ok {
-					if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Close" {
-						if x, ok := sel.X.(*ast.Ident); ok && pass.TypesInfo.Uses[x] == obj {
-							closed = true
-						}
+				if _, ok := m.(*ast.FuncLit); ok {
+					return false
+				}
+				if ret, ok := m.(*ast.ReturnStmt); ok && ret.Pos() > as.Pos() {
+					if earliestReturn == token.NoPos || ret.Pos() < earliestReturn {
+						earliestReturn = ret.Pos()
 					}
 				}
-				return !closed
+				return true
 			})
-			if !closed {
-				pass.Reportf(id.Pos(), "%s from %s is never closed: add `defer %s.Close()`", id.Name, fn.Name(), id.Name)
+			isClose := func(c *ast.CallExpr) bool {
+				sel, ok := c.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Close" {
+					return false
+				}
+				x, ok := sel.X.(*ast.Ident)
+				return ok && pass.TypesInfo.Uses[x] == obj
+			}
+			closedSafely := false
+			closedSomewhere := false
+			var walk func(n ast.Node, inDefer bool)
+			walk = func(n ast.Node, inDefer bool) {
+				if n == nil || closedSafely {
+					return
+				}
+				ast.Inspect(n, func(m ast.Node) bool {
+					if closedSafely || m == nil {
+						return false
+					}
+					switch x := m.(type) {
+					case *ast.DeferStmt:
+						walk(x.Call, true)
+						return false
+					case *ast.FuncLit:
+						return inDefer
+					case *ast.CallExpr:
+						if x.Pos() > as.Pos() && isClose(x) {
+							closedSomewhere = true
+							if inDefer || earliestReturn == token.NoPos || x.Pos() < earliestReturn {
+								closedSafely = true
+								return false
+							}
+						}
+					}
+					return true
+				})
+			}
+			walk(body, false)
+			if !closedSafely {
+				if closedSomewhere {
+					pass.Reportf(id.Pos(), "%s from %s is not closed on all return paths: add `defer %s.Close()`", id.Name, fn.Name(), id.Name)
+				} else {
+					pass.Reportf(id.Pos(), "%s from %s is never closed: add `defer %s.Close()`", id.Name, fn.Name(), id.Name)
+				}
 			}
 		})
 	})
@@ -463,7 +516,18 @@ var ErrIgnored = newAnalyzer("errignored",
 var MailerSender = newAnalyzer("mailersender",
 	"mail senders come from app.Settings().Meta at send time, never a literal",
 	func(pass *analysis.Pass) {
-		run(pass, []ast.Node{(*ast.CompositeLit)(nil)}, func(n ast.Node, _ []ast.Node) {
+		checkAddr := func(addr *ast.CompositeLit) {
+			for _, f := range addr.Elts {
+				if fkv, ok := f.(*ast.KeyValueExpr); ok {
+					if k, ok := fkv.Key.(*ast.Ident); ok && k.Name == "Address" {
+						if _, isConst := constString(pass.TypesInfo, fkv.Value); isConst {
+							pass.Reportf(fkv.Value.Pos(), "hard-coded sender address: read app.Settings().Meta.SenderAddress when sending")
+						}
+					}
+				}
+			}
+		}
+		run(pass, []ast.Node{(*ast.CompositeLit)(nil)}, func(n ast.Node, stack []ast.Node) {
 			cl := n.(*ast.CompositeLit)
 			t, ok := deref(pass.TypesInfo.TypeOf(cl)).(*types.Named)
 			if !ok || t.Obj().Name() != "Message" || !pkgIs(t.Obj().Pkg(), "tools/mailer") {
@@ -474,16 +538,51 @@ var MailerSender = newAnalyzer("mailersender",
 				if !ok || kv.Key.(*ast.Ident).Name != "From" {
 					continue
 				}
-				addr, ok := kv.Value.(*ast.CompositeLit)
-				if !ok {
-					continue
-				}
-				for _, f := range addr.Elts {
-					if fkv, ok := f.(*ast.KeyValueExpr); ok && fkv.Key.(*ast.Ident).Name == "Address" {
-						if _, isConst := constString(pass.TypesInfo, fkv.Value); isConst {
-							pass.Reportf(fkv.Value.Pos(), "hard-coded sender address: read app.Settings().Meta.SenderAddress when sending")
+				switch v := kv.Value.(type) {
+				case *ast.CompositeLit:
+					checkAddr(v)
+				case *ast.Ident:
+					obj := pass.TypesInfo.Uses[v]
+					if obj == nil {
+						continue
+					}
+					var scope ast.Node
+					for i := len(stack) - 1; i >= 0 && scope == nil; i-- {
+						switch fn := stack[i].(type) {
+						case *ast.FuncLit:
+							if obj.Pos() >= fn.Pos() && obj.Pos() <= fn.End() {
+								scope = fn.Body
+							}
+						case *ast.FuncDecl:
+							if obj.Pos() >= fn.Pos() && obj.Pos() <= fn.End() {
+								scope = fn.Body
+							}
 						}
 					}
+					if scope == nil {
+						continue
+					}
+					ast.Inspect(scope, func(m ast.Node) bool {
+						switch s := m.(type) {
+						case *ast.AssignStmt:
+							for i, lhs := range s.Lhs {
+								if lid, ok := lhs.(*ast.Ident); ok && pass.TypesInfo.ObjectOf(lid) == obj && i < len(s.Rhs) {
+									if lit, ok := s.Rhs[i].(*ast.CompositeLit); ok {
+										checkAddr(lit)
+									}
+								}
+							}
+						case *ast.ValueSpec:
+							for i, name := range s.Names {
+								if pass.TypesInfo.Defs[name] == obj && i < len(s.Values) {
+									if lit, ok := s.Values[i].(*ast.CompositeLit); ok {
+										checkAddr(lit)
+									}
+								}
+							}
+						}
+						return true
+					})
 				}
 			}
 		})

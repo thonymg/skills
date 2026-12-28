@@ -71,13 +71,16 @@ files nor `custom.md`, the name is invalid — propose adding the word to `custo
 |:--------|:-----|:--------|
 | Variable / function — JS, TS, Java, C#, Dart | `camelCase` | `orderStatus`, `fetchUser()` |
 | Variable / function — Python, Ruby | `snake_case` | `order_status`, `fetch_user()` |
+| Variable / function / type — Go | `MixedCaps` | `orderStatus`, `FetchUser()`, `NewOrderService()` |
 | Class / type / component — all languages | `PascalCase` | `UserService`, `OrderCard` |
 | File — JS/TS modules, CSS, routes | `kebab-case` | `user-service.ts`, `order-card.css` |
 | File — React/Vue/Flutter-web component | `PascalCase` | `UserCard.tsx` |
+| File — Svelte component | `PascalCase` or `kebab-case` | `UserCard.svelte`, `order-list.svelte` |
+| File — Go | `snake_case` | `order_service.go` |
 | File — Python, Ruby, Dart | `snake_case` | `order_repository.py`, `user_service.dart` |
 | File — Rails migration | timestamp + `snake_case` | `20240101120000_create_orders.rb` |
 | File — Java, Kotlin, C# | `PascalCase` (= class name) | `UserService.java` |
-| DB column / table | `snake_case` | `order_status`, `created_at` |
+| DB column / table | `snake_case` | `order_status`, `created_timestamp` |
 | Global immutable constant | `SCREAMING_SNAKE_CASE` | `MAX_RETRY_COUNT` |
 | URL / CSS class / route | `kebab-case` | `/api/user-list`, `.order-card` |
 

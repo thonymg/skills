@@ -102,9 +102,12 @@ Each of these produces confident nonsense, not an error:
 - **A non-monotonic history.** Bisect assumes one transition from good to
   bad. A bug introduced, partially fixed, then reintroduced — or one that
   needs two commits together — breaks that assumption, and git still
-  returns a single commit. The script's monotonicity re-check catches the
-  common shape of this; when it fires, fall back to reading
-  `git log -p <good>..<bad>` over the failing subsystem.
+  returns a single commit (an $O(\log n)$ binary search lands on one
+  local good→bad step and never probes the earlier transition). The
+  script's endpoint + `(parent, culprit)` re-check catches flaky
+  predicates and skipped/merge boundary anomalies, not unprobed earlier
+  transitions; when history is suspect or the re-check fires, fall back
+  to reading `git log -p <good>..<bad>` over the failing subsystem.
 - **A squashed or merged culprit.** Dozens of unrelated changes in one
   commit is not a diagnosis. Bisect inside it if the branch history
   survived; otherwise read its diff narrowed to the failing subsystem.

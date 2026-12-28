@@ -65,7 +65,7 @@ Re-read it before forming any hypothesis: a killed one is never re-tested.
 2. **Red repro, before reading code.** A command that exits non-zero while
    the bug is present — a test, a `python -c`, a `curl`. Don't run it
    bare: one call does both setup and measure —
-   `echo .fix-root >> "$(git rev-parse --git-path info/exclude)"; scripts/measure-repro.sh -n 20 -- <cmd>`:
+   `grep -qxF .fix-root "$(git rev-parse --git-path info/exclude)" 2>/dev/null || echo .fix-root >> "$(git rev-parse --git-path info/exclude)"; scripts/measure-repro.sh -n 20 -- <cmd>`:
    exit 1 → no repro: ask, or derive one from the trace; never diagnose
    without it. Exit 3 → intermittent: full track, use the printed
    `--repeat` everywhere. Exit 0 → continue.

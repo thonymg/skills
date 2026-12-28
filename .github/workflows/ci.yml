@@ -14,6 +14,26 @@ jobs:
       - name: Run linter regression tests
         run: bash tests/run-linter-tests.sh
 
+  core-and-skills-tests:
+    name: Tests strict-core, done-gate, fix-root et validation statique
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Ensure PyYAML
+        run: python3 -c "import yaml" || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+      - name: Run core, done-gate, fix-root and static checks
+        run: |
+          bash tests/run-fix-root-tests.sh
+          bash tests/run-done-gate-tests.sh
+          bash tests/run-architecture-swarm-tests.sh
+          bash tests/run-code-only-tests.sh
+          node --test skills/strict-core/lib/core.test.mjs skills/done-gate/scripts/gate.test.mjs
+          node tests/test-core-output.mjs
+          python3 tests/check-skills.py
+
   svelte-strict-tests:
     name: Tests svelte-strict (RuleTester + svs end to end)
     runs-on: ubuntu-latest
@@ -48,12 +68,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Shellcheck linter scripts
+      - name: Shellcheck skill and test scripts
         run: |
           shellcheck -S error \
             skills/naming-convention/linter/lint.sh \
-            skills/naming-convention/linter/lib/*.sh \
             skills/naming-convention/linter/checks/*.sh \
-            tests/run-linter-tests.sh \
-            tests/run-svelte-strict-tests.sh \
-            tests/run-pocketbase-go-tests.sh
+            skills/fix-root/scripts/*.sh \
+            tests/run-*.sh

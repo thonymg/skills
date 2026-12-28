@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { globRe, posix, readJSON } from '../../strict-core/lib/core.mjs';
-import { findComments } from '../../strict-core/lib/comments.mjs';
+import { globRe, posix } from '../../strict-core/lib/core.mjs';
+import { findComments, isRegexStart } from '../../strict-core/lib/comments.mjs';
 
 const JS_RE = /\.((m|c)?(j|t)sx?|svelte)$/;
 const SOURCE_RE = /\.((m|c)?(j|t)sx?|svelte|py|go)$/;
@@ -12,6 +12,7 @@ const PY_IMPORT_RE = /^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+([^\n#]+)
 const GO_IMPORT_RE = /^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([^"\n]+)"[ \t]*$/gm;
 
 const DRAFT = { enough: 3, most: 12 };
+const formatBlank = (span) => span.replace(/[^\n]/g, ' ');
 const listGlobs = (globs) => [globs ?? []].flat();
 export const buildMatcher = (globs) => { const res = listGlobs(globs).map(globRe); return (f) => res.some((re) => re.test(f)); };
 const countLine = (text, index) => text.slice(0, index).split('\n').length;
@@ -39,13 +40,53 @@ function listSourceFiles(dir, isSource) {
   return [...new Set(r.stdout.split('\n'))].filter((f) => SOURCE_RE.test(f) && isSource(f) && fs.existsSync(path.join(dir, f))).sort();
 }
 
+function parseJsonc(text) {
+  const stripped = text.replace(/^\uFEFF/, '').replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match) => (match.startsWith('"') ? match : ''));
+  const normalized = stripped.replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (match, tail) => (tail === undefined ? match : tail));
+  return JSON.parse(normalized);
+}
+
+function loadJsonc(file) {
+  try { return parseJsonc(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function loadTsOptions(file, seen = new Set()) {
+  const resolved = path.resolve(file);
+  if (seen.has(resolved) || !fs.existsSync(resolved)) return { base: null, entries: new Map() };
+  seen.add(resolved);
+  const config = loadJsonc(resolved);
+  if (!config || typeof config !== 'object') return { base: null, entries: new Map() };
+  const options = config.compilerOptions ?? {};
+  const fileDir = path.dirname(resolved);
+  let base = null;
+  const entries = new Map();
+  for (const ext of [config.extends ?? []].flat()) {
+    if (typeof ext !== 'string' || !ext.startsWith('.')) continue;
+    const candidate = path.resolve(fileDir, ext);
+    const target = fs.existsSync(candidate) ? candidate : `${candidate}.json`;
+    const parent = loadTsOptions(target, seen);
+    if (parent.base) base = parent.base;
+    for (const [key, item] of parent.entries) entries.set(key, item);
+  }
+  if (options.baseUrl) base = path.resolve(fileDir, options.baseUrl);
+  for (const [key, targets] of Object.entries(options.paths ?? {})) {
+    if (Array.isArray(targets) && typeof targets[0] === 'string') entries.set(key, { target: targets[0], fileDir });
+  }
+  return { base, entries };
+}
+
 function loadAliases(dir) {
   const file = ['tsconfig.json', 'jsconfig.json'].map((f) => path.join(dir, f)).find((f) => fs.existsSync(f));
-  const aliases = [['$lib', 'src/lib']];
-  if (!file) return aliases;
-  const paths = readJSON(file)?.compilerOptions?.paths ?? {};
-  const base = readJSON(file)?.compilerOptions?.baseUrl ?? '.';
-  for (const [key, [target]] of Object.entries(paths)) aliases.push([key.replace(/\/?\*$/, ''), posix(path.join(base, target.replace(/\/?\*$/, '')))]);
+  const aliases = [];
+  if (file) {
+    const { base, entries } = loadTsOptions(file);
+    for (const [key, { target, fileDir }] of entries) {
+      const anchor = base ?? fileDir;
+      const mapped = posix(path.relative(dir, path.resolve(anchor, target.replace(/\/?\*$/, '')))) || '.';
+      aliases.push([key.replace(/\/?\*$/, ''), mapped]);
+    }
+  }
+  aliases.push(['$lib', 'src/lib']);
   return aliases;
 }
 
@@ -74,13 +115,83 @@ function buildResolver(dir, files) {
   };
 }
 
+function filterCodeComments(text, { isPython = false, isGo = false, hasRegex = false }) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (!isPython && text.startsWith('/*', i)) {
+      const close = text.indexOf('*/', i + 2);
+      const end = close < 0 ? text.length : close + 2;
+      out += formatBlank(text.slice(i, end));
+      i = end;
+      continue;
+    }
+    if ((!isPython && text.startsWith('//', i)) || (isPython && c === '#')) {
+      const end = text.indexOf('\n', i);
+      const stop = end < 0 ? text.length : end;
+      out += formatBlank(text.slice(i, stop));
+      i = stop;
+      continue;
+    }
+    if (hasRegex && c === '/' && isRegexStart(text, i)) {
+      const start = i;
+      let isClass = false;
+      for (i += 1; i < text.length && text[i] !== '\n' && (isClass || text[i] !== '/'); i++) {
+        if (text[i] === '\\') i++;
+        else if (text[i] === '[') isClass = true;
+        else if (text[i] === ']') isClass = false;
+      }
+      if (i < text.length && text[i] === '/') i++;
+      out += text.slice(start, i);
+      continue;
+    }
+    if (isPython && (text.startsWith('"""', i) || text.startsWith("'''", i))) {
+      const quote = text.slice(i, i + 3);
+      const start = i;
+      i += 3;
+      while (i < text.length && !text.startsWith(quote, i)) i += text[i] === '\\' ? 2 : 1;
+      if (text.startsWith(quote, i)) i += 3;
+      out += formatBlank(text.slice(start, i));
+      continue;
+    }
+    if (c === '"' || c === "'" || (!isPython && c === '`')) {
+      const start = i;
+      const isRaw = isGo && c === '`';
+      const isMulti = c === '`';
+      for (i += 1; i < text.length && text[i] !== c; i++) {
+        if (text[i] === '\\' && !isRaw) i++;
+        else if (text[i] === '\n' && !isMulti) break;
+      }
+      if (i < text.length && text[i] === c) i++;
+      out += text.slice(start, i);
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+function filterComments(file, text) {
+  if (file.endsWith('.svelte')) {
+    return text.replace(/<!--[\s\S]*?(-->|$)|(<script\b[^>]*>)([\s\S]*?)(<\/script>)/g, (match, commentEnd, open, body, close) => (
+      open ? `${open}${filterCodeComments(body, { hasRegex: true })}${close}` : formatBlank(match)
+    ));
+  }
+  if (file.endsWith('.py')) return filterCodeComments(text, { isPython: true });
+  if (file.endsWith('.go')) return filterCodeComments(text, { isGo: true });
+  return filterCodeComments(text, { hasRegex: true });
+}
+
 function parseImports(file, text, resolver) {
+  const cleaned = filterComments(file, text);
   const found = [];
-  const addTarget = (target, index) => { if (target && target !== file) found.push({ target, line: countLine(text, index) }); };
+  const addTarget = (target, index) => { if (target && target !== file) found.push({ target, line: countLine(cleaned, index) }); };
   if (JS_RE.test(file)) {
-    for (const m of text.matchAll(JS_IMPORT_RE)) addTarget(resolver.findJs(file, m[1]), m.index + m[0].length);
+    for (const m of cleaned.matchAll(JS_IMPORT_RE)) addTarget(resolver.findJs(file, m[1]), m.index + m[0].length);
   } else if (file.endsWith('.py')) {
-    for (const m of text.matchAll(PY_IMPORT_RE)) {
+    for (const m of cleaned.matchAll(PY_IMPORT_RE)) {
       const end = m.index + m[0].length;
       if (m[3]) { for (const name of m[3].split(',')) addTarget(resolver.findPython(file, name.trim().split(/\s/)[0]), end); continue; }
       const submodules = m[2].replace(/[()]/g, '').split(',').map((n) => n.trim().split(/\s/)[0]).filter(Boolean)
@@ -89,7 +200,7 @@ function parseImports(file, text, resolver) {
       else addTarget(resolver.findPython(file, m[1]), end);
     }
   } else {
-    for (const m of text.matchAll(GO_IMPORT_RE)) addTarget(resolver.findGo(m[1]), m.index + m[0].length);
+    for (const m of cleaned.matchAll(GO_IMPORT_RE)) addTarget(resolver.findGo(m[1]), m.index + m[0].length);
   }
   return found;
 }
@@ -104,7 +215,16 @@ function buildGraph(dir, isSource) {
 }
 
 function findCycles(graph) {
-  const edges = new Map(graph.map((n) => [n.file, n.imports.map((i) => i.target)]));
+  const byFolder = new Map();
+  for (const { file } of graph) {
+    const folder = path.posix.dirname(file);
+    if (!byFolder.has(folder)) byFolder.set(folder, []);
+    byFolder.get(folder).push(file);
+  }
+  const edges = new Map(graph.map((n) => [
+    n.file,
+    [...new Set(n.imports.flatMap((i) => (byFolder.has(i.target) ? byFolder.get(i.target) : [i.target])))].filter((t) => t !== n.file),
+  ]));
   const order = new Map(); const low = new Map(); const stack = []; const cycles = [];
   const processNode = (f) => {
     order.set(f, order.size); low.set(f, order.get(f)); stack.push(f);
@@ -136,7 +256,7 @@ export function findViolations(dir, arch) {
       const used = findModule(target);
       if (!used || used === own) continue;
       if (!own.uses.includes(used.name)) addViolation(file, line, 'import', `${own.name} must not import ${used.name} (${target}) — ${own.name} may use: ${own.uses.join(', ') || 'nothing'}; pass the value in, or move the code`, '', target);
-      else if (used.entries.length && !used.entries.includes(target)) addViolation(file, line, 'entry', `import ${used.name} through ${used.entries.join(' or ')}, not ${target}`);
+      else if (used.entries.length && !used.entries.some((e) => e === target || globRe(e).test(target))) addViolation(file, line, 'entry', `import ${used.name} through ${used.entries.join(' or ')}, not ${target}`);
     }
     text.split('\n').forEach((content, i) => {
       for (const b of bans) if (b.isTarget(file) && !b.isExempt(file) && b.re.test(content)) addViolation(file, i + 1, b.id, b.fix, content.trim());
@@ -145,7 +265,8 @@ export function findViolations(dir, arch) {
   }
   for (const group of findCycles(graph)) {
     const { imports } = graph.find((n) => n.file === group[0]);
-    addViolation(group[0], imports.find((i) => group.includes(i.target)).line, 'cycle', `import cycle: ${group.join(' ↔ ')}`);
+    const edge = imports.find((i) => group.some((other) => i.target === other || other.startsWith(`${i.target}/`)));
+    addViolation(group[0], edge?.line ?? 1, 'cycle', `import cycle: ${group.join(' ↔ ')}`);
   }
   return violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule));
 }

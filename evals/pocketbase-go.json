@@ -42,5 +42,10 @@
       "should_trigger": false,
       "expected_checks": []
     }
+  ],
+  "requires_skills": [
+    "fix-root",
+    "naming-convention",
+    "strict-core"
   ]
 }

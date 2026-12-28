@@ -29,7 +29,7 @@ const ACTOR_PASSWORD = 'Pbg-Actor-Passw0rd!';
 
 function buildApp(dir, out) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  const r = spawnSync('go', ['build', '-o', out, '.'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GOTOOLCHAIN: process.env.GOTOOLCHAIN ?? 'auto' } });
+  const r = spawnSync('go', ['build', '-buildvcs=false', '-o', out, '.'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GOTOOLCHAIN: process.env.GOTOOLCHAIN ?? 'auto' } });
   if (r.status !== 0) throw new Error(`go build failed:\n${(r.stderr || r.stdout).trim()}`);
   return out;
 }
@@ -71,34 +71,38 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
+async function runServerInstance(bin, runDir, extra, storageDir, fn) {
+  const env = { ...process.env, PB_ENCRYPTION: '' };
+  const up = spawnSync(bin, ['superuser', 'upsert', SU.email, SU.password, '--dir', storageDir, ...extra], { cwd: runDir, encoding: 'utf8', env });
+  if (up.status !== 0) throw new Error(`superuser upsert failed (migrations may have failed — PocketBase validates every rule):\n${(up.stderr || up.stdout).trim()}`);
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const child = spawn(bin, ['serve', '--http', `127.0.0.1:${port}`, '--dir', storageDir, ...extra], { cwd: runDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  child.stdout.on('data', (d) => { log += d; });
+  child.stderr.on('data', (d) => { log += d; });
+  const exited = new Promise((r) => child.on('exit', r));
+  try {
+    let ready = false;
+    for (let i = 0; i < 150 && !ready && child.exitCode === null; i++) {
+      try { ready = (await fetch(`${url}/api/health`)).ok; } catch { }
+      if (!ready) await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!ready) throw new Error(`PocketBase did not start:\n${log.trim().split('\n').slice(-15).join('\n')}`);
+    const api = makeApi(url);
+    api.su = (await api.req('POST', '/api/collections/_superusers/auth-with-password', { identity: SU.email, password: SU.password })).data?.token;
+    if (!api.su) throw new Error('superuser authentication failed');
+    return await fn(api);
+  } finally {
+    child.kill('SIGTERM');
+    await exited;
+  }
+}
+
 async function withInstance(bin, runDir, extra, fn) {
   const data = fs.mkdtempSync(path.join(runDir, 'data-'));
-  const env = { ...process.env, PB_ENCRYPTION: '' };
   try {
-    const up = spawnSync(bin, ['superuser', 'upsert', SU.email, SU.password, '--dir', data, ...extra], { cwd: runDir, encoding: 'utf8', env });
-    if (up.status !== 0) throw new Error(`superuser upsert failed (migrations may have failed — PocketBase validates every rule):\n${(up.stderr || up.stdout).trim()}`);
-    const port = await freePort();
-    const url = `http://127.0.0.1:${port}`;
-    const child = spawn(bin, ['serve', '--http', `127.0.0.1:${port}`, '--dir', data, ...extra], { cwd: runDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let log = '';
-    child.stdout.on('data', (d) => { log += d; });
-    child.stderr.on('data', (d) => { log += d; });
-    const exited = new Promise((r) => child.on('exit', r));
-    try {
-      let ready = false;
-      for (let i = 0; i < 150 && !ready && child.exitCode == null; i++) {
-        try { ready = (await fetch(`${url}/api/health`)).ok; } catch { }
-        if (!ready) await new Promise((r) => setTimeout(r, 100));
-      }
-      if (!ready) throw new Error(`PocketBase did not start:\n${log.trim().split('\n').slice(-15).join('\n')}`);
-      const api = makeApi(url);
-      api.su = (await api.req('POST', '/api/collections/_superusers/auth-with-password', { identity: SU.email, password: SU.password })).data?.token;
-      if (!api.su) throw new Error('superuser authentication failed');
-      return await fn(api);
-    } finally {
-      child.kill('SIGTERM');
-      await exited;
-    }
+    return await runServerInstance(bin, runDir, extra, data, fn);
   } finally {
     fs.rmSync(data, { recursive: true, force: true });
   }
@@ -294,25 +298,7 @@ async function migrateCheck(bin, runDir, extra, count, expectedAfterDown = null)
   }
 }
 
-async function schemaOfDir(bin, runDir, extra, data) {
-  const env = { ...process.env, PB_ENCRYPTION: '' };
-  spawnSync(bin, ['superuser', 'upsert', SU.email, SU.password, '--dir', data, ...extra], { cwd: runDir, env });
-  const port = await freePort();
-  const child = spawn(bin, ['serve', '--http', `127.0.0.1:${port}`, '--dir', data, ...extra], { cwd: runDir, env, stdio: 'ignore' });
-  const exited = new Promise((r) => child.on('exit', r));
-  try {
-    const api = makeApi(`http://127.0.0.1:${port}`);
-    for (let i = 0; i < 150; i++) {
-      try { if ((await fetch(`${api.url}/api/health`)).ok) break; } catch { }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    api.su = (await api.req('POST', '/api/collections/_superusers/auth-with-password', { identity: SU.email, password: SU.password })).data?.token;
-    return await exportSchema(api);
-  } finally {
-    child.kill('SIGTERM');
-    await exited;
-  }
-}
+const schemaOfDir = (bin, runDir, extra, data) => runServerInstance(bin, runDir, extra, data, exportSchema);
 
 function firstDiff(a, b, p = '') {
   if (JSON.stringify(a) === JSON.stringify(b)) return null;
@@ -383,7 +369,9 @@ function loadEnv() {
 
 function toolchainFor(env) {
   const want = [env.goLine, env.toolchain].filter(Boolean).map((v) => (v.split('.').length === 2 ? `${v}.0` : v)).sort(cmpVer).pop();
-  return want ? { GOTOOLCHAIN: `go${want}+auto`, key: want } : { GOTOOLCHAIN: 'local', key: 'local' };
+  if (!want) return { GOTOOLCHAIN: 'local', key: 'local' };
+  if (env.localGo && cmpVer(env.localGo, want) >= 0) return { GOTOOLCHAIN: 'local', key: want };
+  return { GOTOOLCHAIN: `go${want}+auto`, key: want };
 }
 function tools(env) {
   const tc = toolchainFor(env);
@@ -393,7 +381,7 @@ function tools(env) {
   if (!fs.existsSync(bins.pbcheck) || !fs.existsSync(bins.staticcheck)) {
     fs.mkdirSync(out, { recursive: true });
     for (const [name, target] of [['pbcheck', '.'], ['staticcheck', 'honnef.co/go/tools/cmd/staticcheck']]) {
-      const r = spawnSync('go', ['build', '-o', bins[name], target], { cwd: PBCHECK, encoding: 'utf8', env: { ...process.env, GOTOOLCHAIN: tc.GOTOOLCHAIN, GOFLAGS: '-mod=mod' } });
+      const r = spawnSync('go', ['build', '-buildvcs=false', '-o', bins[name], target], { cwd: PBCHECK, encoding: 'utf8', env: { ...process.env, GOTOOLCHAIN: tc.GOTOOLCHAIN, GOFLAGS: '-mod=mod' } });
       if (r.status !== 0) die(2, `pbg: cannot build ${name} with ${tc.GOTOOLCHAIN}:\n${r.stderr}`);
     }
   }
@@ -466,12 +454,16 @@ function migrationCount(env, dir) {
 }
 async function baselineSchema(s, env, task) {
   if (!s.baselineSchema) {
-    s.baselineSchema = await core.withBaselineWorktree(task, async (tmp) => {
-      try {
+    if (env.mode === 'framework' && git(['cat-file', '-e', `${task.baseline}:./go.mod`]) === null) {
+      s.baselineSchema = [];
+    } else {
+      const schema = await core.withBaselineWorktree(task, async (tmp) => {
         const b = await appBinary(env, tmp, 'baseline-app');
-        return await withInstance(b.bin, b.runDir, b.extra, exportSchema);
-      } catch { return []; }
-    });
+        return withInstance(b.bin, b.runDir, b.extra, exportSchema);
+      });
+      if (!schema) throw new Error('failed to create baseline git worktree');
+      s.baselineSchema = schema;
+    }
     saveState(s);
   }
   return s.baselineSchema;
@@ -481,6 +473,9 @@ async function migrationGate(s, env, task, app) {
   const re = env.mode === 'framework' ? /^\d+_.*(?<!_test)\.go$/ : /^\d+_.*\.js$/;
   const now = fs.existsSync(path.join(ROOT, dir)) ? fs.readdirSync(path.join(ROOT, dir)).filter((f) => re.test(f)) : [];
   const before = (git(['ls-tree', '--name-only', `${task.baseline}:./${dir}`]) ?? '').split('\n').filter((f) => re.test(f));
+  if (env.mode === 'framework' && !env.migratecmd && now.length === 0 && before.length === 0) {
+    return [{ name: 'migration-edit', ok: true, detail: [] }, { name: 'migrations', ok: true, detail: ['no migrations registered'] }];
+  }
   const edited = before.filter((f) => now.includes(f) && git(['show', `${task.baseline}:./${dir}/${f}`]) !== fs.readFileSync(path.join(ROOT, dir, f), 'utf8'))
     .filter((f) => !waived('migration-edit', `${dir}/${f}`));
   const added = now.filter((f) => !before.includes(f));
@@ -612,14 +607,14 @@ function cmdVerify(args) {
     perFile[r] = { hash: fileHash(r), ok: !report.gate.some((f) => f.file === r || f.rule === 'compile'), review: report.review.filter((f) => f.file === r), preExisting: now.filter((f) => f.file === r).length - fresh.filter((f) => f.file === r).length };
   }
   const ok = report.gate.length === 0;
+  const ruleOf = (f) => `${f.tool}/${f.rule}`;
+  if (only && !json) {
+    const known = [...report.gate, ...report.waived, ...report.review].map(ruleOf);
+    if (!known.includes(only)) die(2, `pbg verify: no finding for rule \`${only}\`. Rules with findings: ${[...new Set(known)].join(', ') || '(none)'}${known.length ? `. Closest: ${core.suggestOptions(only, known).join(', ')}` : ''}.`);
+  }
   const passes = core.recordVerify(s, perFile, ok);
   if (json) console.log(JSON.stringify(sortKeys({ ok, passes, ...report }), null, 2));
   else {
-    const ruleOf = (f) => `${f.tool}/${f.rule}`;
-    if (only) {
-      const known = [...report.gate, ...report.waived, ...report.review].map(ruleOf);
-      if (!known.includes(only)) die(2, `pbg verify: no finding for rule \`${only}\`. Rules with findings: ${[...new Set(known)].join(', ') || '(none)'}${known.length ? `. Closest: ${core.suggestOptions(only, known).join(', ')}` : ''}.`);
-    }
     core.printFindings(report, { cli: 'pbg', files, rule: only, ruleOf, whereOf: (f) => `${f.file}:${f.line}:${f.col}`, fixOf: analyzerDoc });
     if (report.preExisting) console.log(`(${report.preExisting} pre-existing finding(s) in these files: not blocking, listed by \`pbg legacy-report\`)`);
     console.log(`verify: ${ok ? 'PASS' : `FAIL (${report.gate.length} new gate finding(s), pass ${passes}/${core.MAX_PASSES})`}`);
@@ -705,11 +700,12 @@ async function cmdLegacyReport() {
   return 0;
 }
 
-async function cmdFinish() {
+async function cmdFinish(args = []) {
   const s = loadState();
   const task = openTask(s);
   const env = loadEnv();
-  const checks = core.commonChecks(s, task, { verifiable: (f) => f.endsWith('.go'), namable: /\.go$/ });
+  const rawChecks = core.commonChecks(s, task, { verifiable: (f) => f.endsWith('.go'), namable: /\.go$/ });
+  const checks = args.includes('--inside-gate') ? rawChecks.filter((c) => c.name !== 'comments' && c.name !== 'naming') : rawChecks;
   const push = (name, ok, detail = []) => checks.push({ name, ok, detail });
   const changed = core.changedFiles(task);
 

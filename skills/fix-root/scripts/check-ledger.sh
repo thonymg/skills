@@ -21,6 +21,12 @@ ledger="$(cd "$(dirname "$ledger")" && pwd)/$(basename "$ledger")"
 cd "$root" || die "cannot cd to $root"
 
 earlier="$root/.fix-root/untracked"
+baseline="$root/.fix-root/baseline"
+base="HEAD"
+if [ -f "$baseline" ]; then
+  cand="$(cat "$baseline")"
+  [ -n "$cand" ] && git rev-parse --verify --quiet "$cand^{commit}" >/dev/null && base="$cand"
+fi
 list_untracked() {
   git ls-files --others --exclude-standard | grep -v "^\.fix-root/" | while IFS= read -r p; do
     grep -qxF -- "$(git hash-object -- "$p" 2>/dev/null) $p" "$earlier" 2>/dev/null || printf '%s\n' "$p"
@@ -57,7 +63,7 @@ while IFS= read -r line || [ -n "$line" ]; do
           err "$f1: '$f2' needs a path:line citation, got '$f3'"
         elif [ ! -f "$path" ]; then
           err "$f1: cited file does not exist: $path"
-        elif [ "$num" -lt 1 ] || [ "$num" -gt "$(wc -l <"$path")" ]; then
+        elif [ "$num" -lt 1 ] || [ "$num" -gt "$(awk 'END { print NR }' "$path")" ]; then
           err "$f1: $path has no line $num"
         fi
       fi
@@ -88,20 +94,20 @@ if [ "$final" -eq 1 ]; then
     if [ "$p1" != "$confirmed_file" ] && ! grep -qxF -- "$p1" <<<"$allowed"; then
       err "diff touches $p1 — not the confirmed root cause file nor an 'allow' line"
     fi
-  done < <(git diff HEAD -M --name-status; list_untracked | sed 's/^/A\t/')
+  done < <(git diff "$base" -M --name-status; list_untracked | sed 's/^/A\t/')
   while IFS=$'\t' read -r add del p; do
     [ -n "$p" ] && ! is_test "$p" || continue
     [ "$add" = - ] || changed=$((changed + add + del))
-  done < <(git diff HEAD -M --numstat)
+  done < <(git diff "$base" -M --numstat)
   while IFS= read -r p; do
-    [ -n "$p" ] && ! is_test "$p" && changed=$((changed + $(wc -l <"$p")))
+    [ -n "$p" ] && ! is_test "$p" && changed=$((changed + $(awk 'END { print NR }' "$p")))
   done < <(list_untracked)
   comments="$here/../../strict-core/lib/comments.mjs"
   if [ -f "$comments" ] && command -v node >/dev/null; then
     touched=()
-    while IFS= read -r p; do [ -n "$p" ] && touched+=("$p"); done < <(git diff HEAD --name-only; list_untracked)
+    while IFS= read -r p; do [ -n "$p" ] && touched+=("$p"); done < <(git diff "$base" --name-only; list_untracked)
     if [ "${#touched[@]}" -gt 0 ]; then
-      while IFS= read -r p; do err "$p"; done < <(node "$comments" HEAD "${touched[@]}")
+      while IFS= read -r p; do err "$p"; done < <(node "$comments" "$base" "${touched[@]}")
     fi
     while IFS= read -r p; do
       case "$p" in *.md|*.rst|*.adoc) ;; *) continue ;; esac
@@ -121,6 +127,6 @@ if [ "${#errors[@]}" -gt 0 ]; then
   printf 'FAIL: %s\n' "${errors[@]}" >&2
   exit 1
 fi
-if [ "$final" -eq 1 ]; then cat "$ledger"; rm -f "$ledger" "$earlier"; fi
+if [ "$final" -eq 1 ]; then cat "$ledger"; rm -f "$ledger" "$earlier" "$baseline"; fi
 echo "PASS: ledger valid (track=$track, $n_hyp hypothesis(es), $n_confirmed confirmed$([ "$final" -eq 1 ] && echo ", diff in scope"))"
 exit 0

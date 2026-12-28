@@ -178,7 +178,7 @@ repos:
         entry: /path/to/linter/lint.sh
         language: script
         pass_filenames: true
-        types_or: [ts, tsx, javascript, jsx, python, ruby]
+        types_or: [ts, tsx, javascript, jsx, svelte, go, python, ruby, css, scss]
 ```
 
 **Adoption sur un repo existant** : lancer d'abord `./lint.sh . --summary` pour

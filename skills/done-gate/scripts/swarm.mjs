@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { die, readJSON } from '../../strict-core/lib/core.mjs';
+import { findAddedComments, formatComment } from '../../strict-core/lib/comments.mjs';
 import { buildViolationKey, findViolations, formatViolation, hasCopiedCode } from './architecture.mjs';
 
 const TIMEOUT = 10 * 60_000;
 const SOURCE_FILE_RE = /\.\w+$/;
+const NAMABLE_RE = /\.((m|c)?(j|t)sx?|py|rb|go|svelte)$/;
 const WORKERS = {
   haiku: 'claude -p --safe-mode --model haiku --permission-mode acceptEdits --tools "Read,Edit,Write,Grep,Glob" --no-session-persistence --output-format json',
   qwen: 'qwen --approval-mode auto-edit',
@@ -50,14 +52,31 @@ function loadTasks(file, runCheck) {
 function runWorker(command, cwd, prompt) {
   return new Promise((resolve) => {
     const child = spawn('bash', ['-c', command], { cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
-    let output = '';
-    const timer = setTimeout(() => process.kill(-child.pid, 'SIGKILL'), TIMEOUT);
-    child.stdout.on('data', (d) => { output += d; });
-    child.stderr.on('data', (d) => { output += d; });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, TIMEOUT);
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
     child.stdin.on('error', () => {});
-    child.on('close', (exit) => { clearTimeout(timer); resolve({ exit: exit ?? 1, output }); });
+    child.on('close', (exit) => { clearTimeout(timer); resolve({ exit: exit ?? 1, stdout, stderr }); });
     child.stdin.end(prompt);
   });
+}
+
+function parseGitStatus(raw) {
+  const entries = (raw ?? '').split('\0');
+  const files = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const status = entry.slice(0, 2);
+    files.push(entry.slice(3));
+    if (/[RC]/.test(status) && i + 1 < entries.length) {
+      if (status.includes('R') && entries[i + 1]) files.push(entries[i + 1]);
+      i += 1;
+    }
+  }
+  return [...new Set(files)].filter((f) => f && f !== 'node_modules');
 }
 
 function parseCost(output) {
@@ -107,13 +126,24 @@ export async function executeSwarm(args, { core, suppressionRe, arch, config, co
   };
 
   const validateWork = (dir, task) => {
-    const changed = (runGit(dir, 'status', '--porcelain', '-uall', '-z').stdout ?? '').split('\0').filter(Boolean).map((l) => l.slice(3)).filter((f) => f !== 'node_modules');
+    const changed = parseGitStatus(runGit(dir, 'status', '--porcelain', '-uall', '-z').stdout);
     if (!changed.length) return 'nothing was changed';
     const outside = changed.filter((f) => !task.files.includes(f));
     if (outside.length) return `files outside the task were changed: ${outside.join(', ')}`;
     runGit(dir, 'add', '--', ...changed);
     const added = runGit(dir, 'diff', '--cached', '-U0').stdout.split('\n').filter((l) => /^\+(?!\+\+)/.test(l));
     if (added.some((l) => suppressionRe.test(l))) return 'a lint or type suppression was added';
+    const comments = findAddedComments(dir, head, changed);
+    if (comments.length) return `comments were added: ${comments.slice(0, 5).map(formatComment).join(' / ')}`;
+    const namingLint = core.siblingSkill('naming-convention', 'linter/lint.sh');
+    const namable = changed.filter((f) => NAMABLE_RE.test(f) && fs.existsSync(path.join(dir, f)));
+    if (namingLint && namable.length) {
+      const r = spawnSync('bash', [namingLint, ...namable, '--since', head, '--no-color'], { cwd: dir, encoding: 'utf8', maxBuffer: 64 << 20 });
+      if (r.status !== 0) {
+        const errors = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.split('\n').filter((l) => /❌|✗|ERROR|error/i.test(l)).slice(0, 5);
+        return `naming convention failed: ${errors.join(' / ') || `exit ${r.status}`}`;
+      }
+    }
     const copied = (task.forbidden ?? []).find((f) => hasCopiedCode(added.map((l) => l.slice(1)).join('\n'), fs.readFileSync(path.join(ROOT, f), 'utf8')));
     if (copied) return `code was copied from ${copied} instead of removing the need for it — take the value or the function as a parameter, or change nothing`;
     if (arch) {
@@ -131,9 +161,10 @@ export async function executeSwarm(args, { core, suppressionRe, arch, config, co
     let reason = null;
     for (const [attempt, name] of names.entries()) {
       const dir = createWorktree(`${index}-${attempt}`, '--detach', path.join(work, `${index}-${attempt}`), head);
-      const { exit, output } = await runWorker(commands[name], dir, buildPrompt(task, reason));
-      cost += parseCost(output);
-      reason = exit === 0 ? validateWork(dir, task) : `${name} exited ${exit}: ${output.trim().split('\n').slice(-2).join(' ').slice(0, 200)}`;
+      const { exit, stdout, stderr } = await runWorker(commands[name], dir, buildPrompt(task, reason));
+      cost += parseCost(stdout);
+      const combined = `${stdout}\n${stderr}`.trim();
+      reason = exit === 0 ? validateWork(dir, task) : `${name} exited ${exit}: ${combined.split('\n').slice(-2).join(' ').slice(0, 200)}`;
       let commit = null;
       if (!reason) {
         const r = runGit(dir, 'commit', '-q', '-m', `swarm(${name}): ${task.id}`);

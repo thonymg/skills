@@ -14,16 +14,34 @@ export const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof 
 export const writeJSON = (p, v) => fs.writeFileSync(p, `${JSON.stringify(sortKeys(v), null, 2)}\n`);
 export const die = (code, msg) => { if (msg) console.error(msg); process.exit(code); };
 
-export function globRe(glob) {
+function buildGlobPattern(part, allowBraces) {
   let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*' && glob[i + 1] === '*') { re += glob[i + 2] === '/' ? '(?:.*/)?' : '.*'; i += glob[i + 2] === '/' ? 2 : 1; }
+  for (let i = 0; i < part.length; i++) {
+    const c = part[i];
+    if (allowBraces && c === '{') {
+      let close = -1;
+      let hasComma = false;
+      for (let j = i + 1; j < part.length; j++) {
+        if (part[j] === '{') break;
+        if (part[j] === '}') { close = j; break; }
+        if (part[j] === ',') hasComma = true;
+      }
+      if (close > i && hasComma) {
+        re += `(?:${part.slice(i + 1, close).split(',').map((b) => buildGlobPattern(b, false)).join('|')})`;
+        i = close;
+        continue;
+      }
+    }
+    if (c === '*' && part[i + 1] === '*') { re += part[i + 2] === '/' ? '(?:.*/)?' : '.*'; i += part[i + 2] === '/' ? 2 : 1; }
     else if (c === '*') re += '[^/]*';
     else if (c === '?') re += '[^/]';
     else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${re}$`);
+  return re;
+}
+
+export function globRe(glob) {
+  return new RegExp(`^${buildGlobPattern(glob, true)}$`);
 }
 
 export function takeFlag(args, name) {
@@ -126,16 +144,35 @@ export function formatEnvLine(pairs) {
 export function createCore(o) {
   const MAX_PASSES = 3;
   const flag = process.argv.indexOf('--project');
-  const start = path.resolve(flag > 0 ? process.argv.splice(flag, 2)[1] : process.cwd());
+  let projectDir = process.cwd();
+  if (flag > 0) {
+    const value = process.argv.splice(flag, 2)[1];
+    if (!value || value.startsWith('--')) die(2, `${o.cli}: --project needs a path.`);
+    projectDir = value;
+  }
+  const start = path.resolve(projectDir);
   let ROOT = start;
   for (let d = start; ; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, o.rootMarker))) { ROOT = d; break; }
     if (path.dirname(d) === d) break;
   }
+  try { ROOT = fs.realpathSync(ROOT); } catch { }
+  const findRealPath = (target) => {
+    let cur = path.resolve(ROOT, target);
+    const tail = [];
+    while (!fs.existsSync(cur)) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(ROOT, target);
+      tail.unshift(path.basename(cur));
+      cur = parent;
+    }
+    try { cur = fs.realpathSync(cur); } catch { }
+    return tail.length ? path.join(cur, ...tail) : cur;
+  };
   const STATE_DIR = path.join(ROOT, o.stateDirName);
   const STATE = path.join(STATE_DIR, 'state.json');
   const WAIVERS = path.join(STATE_DIR, 'waivers.md');
-  const rel = (p) => posix(path.relative(ROOT, path.resolve(ROOT, p)));
+  const rel = (p) => posix(path.relative(ROOT, findRealPath(p)));
   const fileHash = (r) => {
     const stat = fs.statSync(path.join(ROOT, r), { throwIfNoEntry: false });
     if (!stat) return 'deleted';
@@ -158,7 +195,7 @@ export function createCore(o) {
     return fs.readFileSync(WAIVERS, 'utf8').split('\n')
       .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()))
       .filter((c) => c.length === 4 && c[0] !== 'rule' && !/^-+$/.test(c[0]))
-      .map(([rule, target, reason, validated]) => ({ rule, target, reason, validated: validated.toLowerCase() === 'oui' }));
+      .map(([rule, target, reason, validated]) => ({ rule, target, reason, validated: /^(oui|yes)$/i.test(validated) }));
   };
   const waived = (rule, target) => waivers().some((w) => w.validated && w.rule === rule && (w.target === target || w.target === '*' || (rule === 'scope' && globRe(w.target).test(target))));
 
@@ -172,7 +209,10 @@ export function createCore(o) {
 
   function addedLines(task, f) {
     if (!fs.existsSync(path.join(ROOT, f))) return [];
-    if (git(['ls-files', '--error-unmatch', f], { stdio: 'pipe' }) == null) return fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n');
+    if (git(['ls-files', '--error-unmatch', f], { stdio: 'pipe' }) == null) {
+      const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
+      return text === '' ? [] : text.replace(/\n$/, '').split('\n');
+    }
     return (git(['diff', '-U0', task.baseline, '--', f]) ?? '').split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++'));
   }
 
@@ -252,18 +292,23 @@ export function createCore(o) {
 
   function recordVerify(s, perFile, ok) {
     Object.assign(s.verify.files, perFile);
-    s.verify.passes = ok ? 0 : s.verify.passes + 1;
+    const fromHook = process.env.STRICT_HOOK === '1';
+    if (!fromHook) s.verify.passes = ok ? 0 : s.verify.passes + 1;
     saveState(s);
-    if (!ok && s.verify.passes >= MAX_PASSES) {
+    if (!fromHook && !ok && s.verify.passes >= MAX_PASSES) {
       console.error(`STOP: ${MAX_PASSES} failing passes. Do not keep patching: ask the user (fix strategy, or a waiver they validate), then \`${o.cli} start --resume\`.`);
     }
     return s.verify.passes;
   }
 
   function newFindings(now, before, key) {
-    const count = (list) => list.reduce((m, f) => m.set(key(f), (m.get(key(f)) ?? 0) + 1), new Map());
-    const a = count(now), b = count(before);
-    return now.filter((f) => (a.get(key(f)) ?? 0) > (b.get(key(f)) ?? 0));
+    const remaining = before.reduce((m, f) => m.set(key(f), (m.get(key(f)) ?? 0) + 1), new Map());
+    return now.filter((f) => {
+      const k = key(f);
+      const n = remaining.get(k) ?? 0;
+      if (n > 0) { remaining.set(k, n - 1); return false; }
+      return true;
+    });
   }
 
   function commonChecks(s, task, p) {
@@ -356,13 +401,14 @@ export function createCore(o) {
   }
 
   function cmdHook(args, { script, matches }) {
-    const input = readJSON('/dev/stdin', {});
+    const input = readJSON(0, {});
     const s = loadState();
     if (!s.task?.open) return 0;
     if (args[0] === 'post-tool-use') {
       const f = input.tool_input?.file_path;
-      if (!f || !matches(f) || !inScope(s.task, rel(f))) return 0;
-      const r = spawnSync(process.execPath, [script, 'verify', f, '--project', ROOT], { encoding: 'utf8' });
+      const relative = f ? rel(f) : '';
+      if (!f || !relative || relative === '..' || relative.startsWith('../') || !matches(f) || !inScope(s.task, relative)) return 0;
+      const r = spawnSync(process.execPath, [script, 'verify', f, '--project', ROOT], { encoding: 'utf8', env: { ...process.env, STRICT_HOOK: '1' } });
       if (r.status !== 0) { process.stderr.write(r.stdout + r.stderr); return 2; }
       return 0;
     }

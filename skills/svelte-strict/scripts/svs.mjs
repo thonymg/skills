@@ -8,8 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOOLING = path.join(SKILL, 'tooling');
 const CORE = path.join(SKILL, '..', 'strict-core', 'lib', 'core.mjs');
+const COMMENTS = path.join(SKILL, '..', 'strict-core', 'lib', 'comments.mjs');
 if (!fs.existsSync(CORE)) { console.error('svs: required skill missing: strict-core — install it next to svelte-strict.'); process.exit(2); }
 const { createCore, die, posix, readJSON, writeJSON, sortKeys, sha } = await import(pathToFileURL(CORE).href);
+const { isRegexStart } = await import(pathToFileURL(COMMENTS).href);
 
 const core = createCore({
   cli: 'svs', tool: 'svelte-strict', stateDirName: '.svelte-strict', rootMarker: 'package.json', skillDir: SKILL,
@@ -32,14 +34,72 @@ async function engine() {
   return import(pathToFileURL(path.join(TOOLING, 'engine.mjs')).href);
 }
 
-const pkgVersion = (name) => readJSON(path.join(ROOT, 'node_modules', name, 'package.json'))?.version ?? null;
+function findInNodeModules(subpath) {
+  for (let d = ROOT; ; d = path.dirname(d)) {
+    const p = path.join(d, 'node_modules', subpath);
+    if (fs.existsSync(p)) return p;
+    if (path.dirname(d) === d) return null;
+  }
+}
+const findNodeModulesDir = () => findInNodeModules('');
+const pkgVersion = (name) => {
+  const p = findInNodeModules(path.join(name, 'package.json'));
+  return p ? readJSON(p)?.version ?? null : null;
+};
+
+function filterJsComments(text) {
+  let out = '';
+  for (let i = 0; i < text.length; ) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === '`') {
+      const q = c;
+      out += text[i++];
+      while (i < text.length) {
+        if (text[i] === '\\' && i + 1 < text.length) { out += text[i++] + text[i++]; continue; }
+        const ch = text[i++];
+        out += ch;
+        if (ch === q) break;
+      }
+      continue;
+    }
+    if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      continue;
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 2;
+      out += ' ';
+      continue;
+    }
+    if (c === '/' && isRegexStart(out, out.length)) {
+      let inClass = false;
+      out += text[i++];
+      while (i < text.length && text[i] !== '\n') {
+        if (text[i] === '\\' && i + 1 < text.length) { out += text[i++] + text[i++]; continue; }
+        const ch = text[i++];
+        out += ch;
+        if (ch === '[') inClass = true;
+        else if (ch === ']') inClass = false;
+        else if (ch === '/' && !inClass) break;
+      }
+      continue;
+    }
+    out += text[i++];
+  }
+  return out;
+}
+
 function detectEnv() {
   const pkg = readJSON(path.join(ROOT, 'package.json'), {});
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-  const configText = ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs', 'vite.config.ts', 'vite.config.js', 'vite.config.mjs']
-    .map((f) => path.join(ROOT, f)).filter(fs.existsSync).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
-  const flag = (name) => new RegExp(`\\b${name}\\s*:\\s*true\\b`).test(configText);
-  const runesMatch = /\brunes\s*:\s*(true|false)\b/.exec(configText);
+  const loadConfigs = (names) => names.map((f) => path.join(ROOT, f)).filter(fs.existsSync).map((f) => filterJsComments(fs.readFileSync(f, 'utf8'))).join('\n');
+  const svelteConfigText = loadConfigs(['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs', 'svelte.config.cjs']);
+  const viteConfigText = loadConfigs(['vite.config.ts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs']);
+  const optionsText = svelteConfigText.trim() ? svelteConfigText : viteConfigText;
+  const configText = [svelteConfigText, viteConfigText].filter(Boolean).join('\n');
+  const flag = (name) => new RegExp(`\\b${name}\\s*:\\s*true\\b`).test(optionsText);
+  const runesMatch = /\brunes\s*:\s*(true|false)\b/.exec(optionsText);
   const kit = pkgVersion('@sveltejs/kit');
   const components = readJSON(path.join(ROOT, 'components.json'));
   const kitMajor = kit ? Number(kit.split('.')[0]) : 0;
@@ -174,13 +234,13 @@ async function cmdVerify(args) {
     perFile[r] = { hash: fileHash(r), ok: !fresh.some((f) => f.class === 'gate' && !waived(f.rule, f.file)), preExisting, review: fresh.filter((f) => f.class === 'review') };
   }
   const ok = report.gate.length === 0;
+  if (only && !json) {
+    const known = [...report.gate, ...report.waived, ...report.review].map((f) => f.rule);
+    if (!known.includes(only)) die(2, `svs verify: no finding for rule \`${only}\`. Rules with findings: ${[...new Set(known)].join(', ') || '(none)'}${known.length ? `. Closest: ${core.suggestOptions(only, known).join(', ')}` : ''}.`);
+  }
   const passes = core.recordVerify(s, perFile, ok);
   if (json) console.log(JSON.stringify(sortKeys({ ok, passes, ...report }), null, 2));
   else {
-    if (only) {
-      const known = [...report.gate, ...report.waived, ...report.review].map((f) => f.rule);
-      if (!known.includes(only)) die(2, `svs verify: no finding for rule \`${only}\`. Rules with findings: ${[...new Set(known)].join(', ') || '(none)'}${known.length ? `. Closest: ${core.suggestOptions(only, known).join(', ')}` : ''}.`);
-    }
     core.printFindings(report, { cli: 'svs', files, rule: only, ruleOf: (f) => f.rule, whereOf: (f) => `${f.file}:${f.line}:${f.column}`, fixOf: (r) => eng.strictRules[r.replace(/^svelte-strict\//, '')]?.meta?.docs?.fix });
     if (report.preExisting) console.log(`(${report.preExisting} pre-existing finding(s) in these files: not blocking, listed by \`svs legacy-report\`)`);
     console.log(`verify: ${ok ? 'PASS' : `FAIL (${report.gate.length} new gate finding(s), pass ${passes}/${core.MAX_PASSES})`}`);
@@ -272,20 +332,28 @@ function svelteCheck(dir) {
   return { diags, completed: /COMPLETED/.test(r.stdout ?? '') };
 }
 
-async function cmdFinish() {
+async function cmdFinish(args = []) {
   const s = loadState();
   const task = openTask(s);
   const env = loadEnv();
   const eng = await engine();
   const shadcnClean = (f) => s.shadcn[f] && s.shadcn[f] === fileHash(f);
-  const checks = core.commonChecks(s, task, { verifiable: (f) => eng.LINTABLE.test(f), toolWritten: shadcnClean, namable: /\.(svelte|[cm]?[jt]s)$/ });
+  const rawChecks = core.commonChecks(s, task, { verifiable: (f) => eng.LINTABLE.test(f), toolWritten: shadcnClean, namable: /\.(svelte|[cm]?[jt]s)$/ });
+  const checks = args.includes('--inside-gate') ? rawChecks.filter((c) => c.name !== 'comments' && c.name !== 'naming') : rawChecks;
 
   const uiEdited = Object.keys(s.shadcn).filter((f) => s.shadcn[f] !== fileHash(f) && !waived('ui-customization', f));
   checks.push({ name: 'ui-customizations', ok: uiEdited.length === 0, detail: uiEdited.map((f) => `${f} edited after shadcn wrote it: needs a validated \`ui-customization\` waiver`) });
 
   if (!s.baselineSvelteCheck) {
     s.baselineSvelteCheck = core.withBaselineWorktree(task, (tmp) => {
-      if (env.kit) spawnSync(process.execPath, [path.join(ROOT, 'node_modules', '@sveltejs', 'kit', 'svelte-kit.js'), 'sync'], { cwd: tmp, stdio: 'ignore' });
+      if (!fs.existsSync(path.join(tmp, 'node_modules'))) {
+        const nm = findNodeModulesDir();
+        if (nm) fs.symlinkSync(nm, path.join(tmp, 'node_modules'), 'dir');
+      }
+      if (env.kit) {
+        const kitBin = findInNodeModules(path.join('@sveltejs', 'kit', 'svelte-kit.js'));
+        if (kitBin) spawnSync(process.execPath, [kitBin, 'sync'], { cwd: tmp, stdio: 'ignore' });
+      }
       return svelteCheck(tmp);
     }, ['node_modules']);
   }

@@ -21,9 +21,10 @@ UserMapper
 OrderValidator
 
 // ❌ Forbidden
-DataManager       // "Manager" standalone — not in vocabulary
-UserHelper        // "Helper" standalone — must be paired: AuthHelper
-OrderHandler      // "Handler" standalone — must be paired: ErrorHandler
+DataManager       // vague "Data" + unapproved "Manager"
+Handler           // standalone infra suffix without entity — use OrderHandler or ErrorHandler
+Service           // standalone infra suffix without entity — use UserService or OrderService
+UserHelper        // "Helper" not in approved infra suffixes — use UserService or UserValidator
 ```
 
 ---
@@ -239,4 +240,4 @@ uq_users_email
 | `Manager`, `Handler` alone | `OrderProcessor`, `ErrorHandler` | Infra suffix needs entity |
 | `status2`, `newValue` | `orderStatus`, `updatedTimestamp` | No numbering or raw adjectives |
 | `getAndSaveUser()` | `getUser()` + `saveUser()` | One prefix per method |
-| `USER_DATA` (variable) | `userData` | SCREAMING_SNAKE_CASE for constants only |
+| `USER_PAYLOAD` (variable) | `userPayload` | SCREAMING_SNAKE_CASE for constants only |

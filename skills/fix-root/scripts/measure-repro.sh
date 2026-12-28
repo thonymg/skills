@@ -18,6 +18,10 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)"
 if [ -n "$root" ] && [ ! -e "$root/.fix-root/untracked" ]; then
   mkdir -p "$root/.fix-root"
   echo '*' > "$root/.fix-root/.gitignore"
+  if [ ! -e "$root/.fix-root/baseline" ]; then
+    base="$(cd "$root" && git stash create 2>/dev/null)"
+    printf '%s\n' "${base:-HEAD}" > "$root/.fix-root/baseline"
+  fi
   ( cd "$root" && git ls-files --others --exclude-standard | grep -v '^\.fix-root/' | while IFS= read -r p; do
       case "$cmd" in *"$p"*) echo "repro $p" ;; *) echo "$(git hash-object -- "$p" 2>/dev/null) $p" ;; esac
     done ) > "$root/.fix-root/untracked"

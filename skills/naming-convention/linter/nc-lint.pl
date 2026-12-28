@@ -15,21 +15,34 @@ my @CHECKS = qw(casing-files casing-identifiers prefixes forbidden class-suffixe
 sub usage_error { print STDERR "nc-lint: $_[0]\n"; exit 2 }
 
 my @TARGETS;
-my ($ONLY, $JSON, $SUMMARY, $NOCOLOR, $BASELINE) = ('', 0, 0, 0, '');
+my ($ONLY, $JSON, $SUMMARY, $NOCOLOR, $BASELINE, $PATH_MAP_FILE, $STRIP_PREFIX, $EXACT_BASELINE) = ('', 0, 0, 0, '', '', '', 0);
 while (@ARGV) {
     my $a = shift @ARGV;
-    if    ($a eq '--only')     { $ONLY = shift @ARGV // usage_error('--only demande un nom de check') }
-    elsif ($a eq '--baseline') { $BASELINE = shift @ARGV // usage_error('--baseline demande un fichier JSON') }
-    elsif ($a eq '--json')     { $JSON = 1; $NOCOLOR = 1 }
-    elsif ($a eq '--summary')  { $SUMMARY = 1 }
-    elsif ($a eq '--no-color') { $NOCOLOR = 1 }
-    elsif ($a =~ /^-/)         { usage_error("option inconnue : $a") }
-    else                       { push @TARGETS, $a }
+    if    ($a eq '--only')                 { $ONLY = shift @ARGV // usage_error('--only demande un nom de check') }
+    elsif ($a eq '--baseline')             { $BASELINE = shift @ARGV // usage_error('--baseline demande un fichier JSON') }
+    elsif ($a eq '--path-map')             { $PATH_MAP_FILE = shift @ARGV // usage_error('--path-map demande un fichier TSV') }
+    elsif ($a eq '--strip-prefix')         { $STRIP_PREFIX = shift @ARGV // usage_error('--strip-prefix demande un préfixe') }
+    elsif ($a eq '--exact-baseline-paths') { $EXACT_BASELINE = 1 }
+    elsif ($a eq '--json')                 { $JSON = 1; $NOCOLOR = 1 }
+    elsif ($a eq '--summary')              { $SUMMARY = 1 }
+    elsif ($a eq '--no-color')             { $NOCOLOR = 1 }
+    elsif ($a =~ /^-/)                     { usage_error("option inconnue : $a") }
+    else                                   { push @TARGETS, $a }
 }
 @TARGETS = ('.') unless @TARGETS;
 usage_error("check inconnu : '$ONLY' (attendu : @CHECKS)")
     if $ONLY && !grep { $_ eq $ONLY } @CHECKS;
 for my $t (@TARGETS) { usage_error("cible introuvable : $t") unless -e $t }
+my %PATH_MAP;
+if ($PATH_MAP_FILE) {
+    open my $mh, '<', $PATH_MAP_FILE or usage_error("path-map illisible : $PATH_MAP_FILE");
+    while (my $line = <$mh>) {
+        chomp $line;
+        my ($from, $to) = split /\t/, $line, 2;
+        $PATH_MAP{$from} = $to if defined $from && defined $to;
+    }
+    close $mh;
+}
 my $USE_COLOR = (!$NOCOLOR && -t STDOUT) ? 1 : 0;
 sub c { my ($code, $s) = @_; $USE_COLOR ? "\e[${code}m$s\e[0m" : $s }
 
@@ -108,7 +121,8 @@ sub find_custom_vocab {
 }
 my %custom_seen;
 for my $t (@TARGETS) {
-    for my $cf (find_custom_vocab($t)) {
+    my $vt = (exists $PATH_MAP{$t} && -e $PATH_MAP{$t}) ? $PATH_MAP{$t} : $t;
+    for my $cf (find_custom_vocab($vt)) {
         next if $custom_seen{$cf}++;
         parse_vocab_file($cf, undef, $custom_map);
     }
@@ -188,11 +202,18 @@ sub is_snake  { $_[0] =~ /^[a-z_][a-z0-9_]*$/ }
 sub is_scream { $_[0] =~ /^[A-Z][A-Z0-9_]*$/ }
 sub is_kebab  { $_[0] =~ /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/ }
 
+sub map_file {
+    my ($file) = @_;
+    $file = $PATH_MAP{$file} if exists $PATH_MAP{$file};
+    $file =~ s/^\Q$STRIP_PREFIX\E// if length $STRIP_PREFIX;
+    return $file;
+}
+
 my @F;
 sub add {
     my ($cat, $rule, $sev, $file, $line, $name, $msg) = @_;
     return if $ONLY && $ONLY ne $cat;
-    push @F, { cat => $cat, rule => $rule, sev => $sev, file => $file,
+    push @F, { cat => $cat, rule => $rule, sev => $sev, file => map_file($file),
                line => $line, name => $name, msg => $msg };
 }
 
@@ -422,7 +443,7 @@ sub extract_go {
         if ($l =~ m{^\s*/\*} && $l !~ m{\*/}) { $in_comment = 1; next }
         next if $l =~ m{^\s*//} || $l =~ /^\s*$/;
         (my $code = $l) =~ s{\s//.*$}{};
-        $code =~ s/"(?:[^"\\]|\\.)*"|`[^`]*`/""/g;   # les accolades des chaînes ne comptent pas
+        $code =~ s/"(?:[^"\\]|\\.)*"|`[^`]*`/""/g;
         if ($depth == 0) {
             my @names;
             my $kind;
@@ -577,7 +598,7 @@ for my $file (sort @FILES) {
     }
 }
 
-sub finding_key { my ($f) = @_; join "\0", $f->{rule}, $f->{name}, basename($f->{file}) }
+sub finding_key { my ($f) = @_; join "\0", $f->{rule}, $f->{name}, ($EXACT_BASELINE ? $f->{file} : basename($f->{file})) }
 if ($BASELINE) {
     open my $bh, '<', $BASELINE or usage_error("baseline illisible : $BASELINE");
     my $raw = do { local $/; <$bh> };

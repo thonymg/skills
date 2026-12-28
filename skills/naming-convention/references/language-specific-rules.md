@@ -47,6 +47,36 @@ interface UpdateUserNameDTO {
 
 ---
 
+## Svelte
+
+| Element | Convention | Approved Pattern | Example |
+|:--------|:-----------|:-----------------|:--------|
+| Component files | PascalCase or kebab-case | `[Entity][UISuffix].svelte` / `[entity]-[ui-suffix].svelte` | `UserCard.svelte`, `order-list.svelte` |
+| SvelteKit route files | framework exempt (`+` / `[`) | `+page.svelte`, `+layout.svelte`, `[id].svelte` | `+page.svelte`, `[id].svelte` |
+| `<script>` identifiers | camelCase / PascalCase / SCREAMING_SNAKE_CASE | Same as TypeScript / JavaScript | `fetchOrderList()`, `orderStatus`, `MAX_RETRY_COUNT` |
+| `$props()` bindings | camelCase | `[Entity/Attribute Suffix]` | `let { userId, orderStatus } = $props()` |
+| `{#snippet}` names | camelCase | `[entity][UISuffix]` | `{#snippet orderItem(order)}` |
+
+### Svelte Specifics
+```svelte
+<script lang="ts">
+  const MAX_RETRY_COUNT = 3
+  let {
+    userId,
+    orderStatus,
+    onSelect: handleOrderSelect,
+  } = $props()
+
+  function fetchOrderList() { }
+</script>
+
+{#snippet orderItem(order)}
+  <span>{order.orderStatus}</span>
+{/snippet}
+```
+
+---
+
 ## Python
 
 | Element | Convention | Approved Pattern | Example |
@@ -131,6 +161,36 @@ class ProcessOrderPaymentService
   end
 end
 ```
+
+---
+
+## Go
+
+| Element | Convention | Approved Pattern | Example |
+|:--------|:-----------|:-----------------|:--------|
+| Package-level identifiers (`func`, methods, `type`, `var`, `const`) | MixedCaps (`camelCase` unexported, `PascalCase` exported) | `[Prefix] + [Entity]` / `[Entity] + [Infra/Attr Suffix]` | `FetchUser()`, `calculateOrderTotal()`, `OrderService`, `orderStatus` |
+| Constructors | MixedCaps with `New` / `new` prefix | `New[Entity][InfraSuffix]` | `NewOrderService()`, `NewUserRepository()` |
+| Panic-on-error helpers | MixedCaps with `Must` / `must` prefix | `Must[Action][Entity]` | `MustParseConfig()`, `MustBuildQuery()` |
+| Constants | MixedCaps (no `SCREAMING_SNAKE_CASE` in Go) | `[Entity][Attribute]` | `MaxRetryCount`, `defaultTimeoutInSeconds` |
+| Files | snake_case (timestamped migrations exempt) | `[entity]_[infra_suffix].go` | `order_service.go`, `20240101_create_orders.go` |
+
+### Go Specifics
+
+Standard Go entry points, test/benchmark/fuzz functions, and stdlib interface methods are exempt from prefix checks (`main`, `init`, `Test*`, `Benchmark*`, `Example*`, `Fuzz*`, `String`, `GoString`, `Format`, `Error`, `Unwrap`, `Is`, `As`, `MarshalJSON`, `UnmarshalJSON`, `MarshalText`, `UnmarshalText`, `MarshalBinary`, `UnmarshalBinary`, `Scan`, `Value`, `ServeHTTP`, `Len`, `Less`, `Swap`, `Read`, `Write`, `Close`, `Seek`, `ReadFrom`, `WriteTo`, `Lock`, `Unlock`).
+
+```go
+type OrderService struct{}
+
+const defaultTimeoutInSeconds = 30
+
+func NewOrderService() *OrderService { return &OrderService{} }
+func (s *OrderService) FetchOrder(orderId string) error { return nil }
+func (s *OrderService) ServeHTTP(w http.ResponseWriter, r *http.Request) {}
+```
+
+---
+
+## Java / Kotlin
 
 | Element | Convention | Approved Pattern | Example |
 |:--------|:-----------|:-----------------|:--------|

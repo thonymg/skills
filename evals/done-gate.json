@@ -29,5 +29,9 @@
       "prompt": "Explique-moi la différence entre une promesse et un async/await.",
       "should_trigger": false
     }
+  ],
+  "requires_skills": [
+    "strict-core",
+    "naming-convention"
   ]
 }

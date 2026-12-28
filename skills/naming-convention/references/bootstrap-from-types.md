@@ -117,7 +117,8 @@ function isPrescriptionExpired(p: Prescription): boolean { }
 **Step 3 output:**
 - `retrieve` → synonym of core `fetch` → flag for migration
 - `schedule` → no equivalent in core → add to custom prefixes
-- `cancel` → exists in core vocabulary → keep as canonical
+- `cancel` → no equivalent in core → add to custom prefixes
+- `is` → exists in core vocabulary → keep as canonical
 - `Patient`, `Appointment`, `Prescription` → no equivalent in core → add to custom entities
 - `DateOfBirth` → maps to core attribute `Date` with qualifier → add `BirthDate` to custom attributes
 - `Repository`, `Service`, `Mapper` → exist in core infra → no action needed
@@ -125,15 +126,16 @@ function isPrescriptionExpired(p: Prescription): boolean { }
 **Step 4 — custom.md additions:**
 ```markdown
 ## Custom Prefixes
-| schedule | WRITE | Assign a time slot for a future appointment |
+| `schedule` | WRITE | Assign a time slot for a future appointment |
+| `cancel` | WRITE | Revoke a scheduled appointment |
 
 ## Custom Entity Suffixes
-| Patient | A registered healthcare user |
-| Appointment | A scheduled meeting between a patient and a provider |
-| Prescription | A medical order issued by a doctor |
+| `Patient` | A registered healthcare user |
+| `Appointment` | A scheduled meeting between a patient and a provider |
+| `Prescription` | A medical order issued by a doctor |
 
 ## Custom Attribute Suffixes
-| BirthDate | The date of birth of a person |
+| `BirthDate` | The date of birth of a person |
 ```
 
 **Step 5 — Extraction Report:**
@@ -145,10 +147,11 @@ Properties   → camelCase
 Files        → (not observed in input)
 
 ### Words added to custom vocabulary
-schedule     | prefix  | scheduleAppointment()
-Patient      | entity  | PatientRepository
-Appointment  | entity  | AppointmentService
-Prescription | entity  | PrescriptionMapper
+schedule     | prefix    | scheduleAppointment()
+cancel       | prefix    | cancelAppointment()
+Patient      | entity    | PatientRepository
+Appointment  | entity    | AppointmentService
+Prescription | entity    | PrescriptionMapper
 BirthDate    | attribute | dateOfBirth
 
 ### Synonyms found — recommended migrations

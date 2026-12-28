@@ -150,5 +150,8 @@
       "should_trigger": false,
       "expected_checks": []
     }
+  ],
+  "requires_skills": [
+    "strict-core"
   ]
 }

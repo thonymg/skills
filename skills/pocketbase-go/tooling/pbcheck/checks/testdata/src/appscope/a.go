@@ -24,3 +24,12 @@ func main() {
 		})
 	})
 }
+
+var globalApp *pocketbase.PocketBase
+
+func handleNamedRequest(e *core.RequestEvent) error {
+	globalApp.Settings() // want `captured globalApp used in a handler: use e.App`
+	localApp := e.App
+	localApp.Settings()
+	return nil
+}

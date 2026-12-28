@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -144,25 +142,6 @@ test('verify-test-first restores the fix when nothing touched it', (t) => {
   project.setText('src/add.js', RIGHT);
   assert.equal(runFixRoot(project.root, 'verify-test-first.sh', 'true', '--', 'src/add.js').exit, 1);
   assert.equal(project.getText('src/add.js'), RIGHT);
-});
-
-test('the live line is printed only once the page answers', async (t) => {
-  const { sendLines } = await import('../../done-gate/scripts/usage.mjs');
-  const { root } = createProject(t);
-  const socket = path.join(root, 'sock');
-  const statuses = [503, 503, 200];
-  const asked = [];
-  const server = http.createServer((request, response) => { asked.push(request.url); response.statusCode = statuses[asked.length - 1]; response.end(); });
-  await new Promise((resolve) => { server.listen(socket, resolve); });
-  t.after(() => server.close());
-  const stream = new PassThrough();
-  const printed = [];
-  const line = `curl -s --unix-socket ${socket} http://shoulder/12-code/`;
-  const isDone = new Promise((resolve) => { sendLines(stream, (text) => { printed.push({ text, calls: asked.length }); if (text === line) resolve(); }); });
-  stream.write(`${line}\nclick Allow\n`);
-  await isDone;
-  assert.deepEqual(printed, [{ text: 'click Allow', calls: 0 }, { text: line, calls: 3 }]);
-  assert.deepEqual(asked, ['/12-code/page', '/12-code/page', '/12-code/page']);
 });
 
 test('every skill carries the same honesty rule', () => {
@@ -360,7 +339,7 @@ test('a Svelte task runs svelte-strict inside, with one finish for both', (t) =>
   const { exit, output } = runTool(project.root, 'finish');
   assert.equal(exit, 0, output);
   assert.match(output, /✓ svelte-strict/);
-  assert.deepEqual(getCalls().slice(1), ['finish', 'finish']);
+  assert.deepEqual(getCalls().slice(1), ['finish --inside-gate', 'finish --inside-gate']);
 });
 
 test('a Svelte file added along the way brings svelte-strict in, from the same baseline', (t) => {
@@ -372,7 +351,7 @@ test('a Svelte file added along the way brings svelte-strict in, from the same b
   runTool(project.root, 'finish');
   const { task } = JSON.parse(project.getText('.done-gate/state.json'));
   const calls = project.getText('web/.svelte-strict/calls').trim().split('\n');
-  assert.deepEqual(calls, ['start ** --scope-warns --kind feature --files src/Card.svelte', 'finish']);
+  assert.deepEqual(calls, ['start ** --scope-warns --kind feature --files src/Card.svelte', 'finish --inside-gate']);
   assert.equal(project.getText('web/.svelte-strict/baseline'), task.baseline);
 });
 
@@ -396,4 +375,121 @@ test('a task without Svelte files stays with done-gate alone', (t) => {
   const project = createGateProject(t, { 'package.json': '{"devDependencies":{"svelte":"5.0.0"}}', 'web/Card.svelte': '<p>card</p>\n' });
   assert.equal(runTool(project.root, 'start', 'src/**').exit, 0);
   assert.equal(fs.existsSync(path.join(project.root, '.svelte-strict')), false);
+});
+
+test('newFindings returns only excess occurrences and globRe supports brace alternatives', async () => {
+  const { createCore, globRe } = await import('./core.mjs');
+  const core = createCore({ cli: 'x', tool: 'x', stateDirName: '.x', rootMarker: '.git', skillDir: SKILLS, kinds: ['task'], suppressionRe: /none/, protectedRe: /none/ });
+  const before = [{ rule: 'r1', line: 1 }, { rule: 'r1', line: 5 }];
+  const now = [{ rule: 'r1', line: 1 }, { rule: 'r1', line: 5 }, { rule: 'r1', line: 9 }];
+  assert.deepEqual(core.newFindings(now, before, (f) => f.rule), [{ rule: 'r1', line: 9 }]);
+  assert.equal(globRe('src/**/*.{ts,svelte}').test('src/ui/Card.svelte'), true);
+  assert.equal(globRe('src/**/*.{ts,svelte}').test('src/ui/card.ts'), true);
+  assert.equal(globRe('src/**/*.{ts,svelte}').test('src/ui/card.css'), false);
+  assert.equal(globRe('src/{unclosed.ts').test('src/{unclosed.ts'), true);
+});
+
+test('--project without a path exits 2 cleanly', (t) => {
+  const project = createProject(t);
+  const res = runGate(project.root, 'status', '--project');
+  assert.equal(res.exit, 2);
+  assert.match(res.output, /--project needs a path/);
+});
+
+test('comments lexer handles Rust lifetimes, JS control-flow regexes, and Perl substitutions', async () => {
+  const { findComments } = await import('./comments.mjs');
+  assert.equal(findComments('a.rs', ["struct Holder<'a> { // rust comment", "  ch: char,", '}'].join('\n')).length, 1);
+  assert.equal(findComments('a.rs', 'const RAW: &str = r#"// not a comment"#;\n').length, 0);
+  assert.equal(findComments('a.js', 'if (ok) /"/.test(s); // js comment\n').length, 1);
+  assert.equal(findComments('a.js', 'const ratio = (a + b) / c; // division comment\n').length, 1);
+  assert.equal(findComments('a.pl', '$code =~ s/"(?:[^"\\\\]|\\\\.)*"|`[^`]*`/""/g; # perl comment\n').length, 1);
+  assert.equal(findComments('a.pl', '$x =~ m/#notacomment/;\n').length, 0);
+});
+
+test('naming-convention --since does not mask a new violation across files sharing a basename', (t) => {
+  const project = createProject(t, {
+    'src/alpha/index.ts': 'export function badThing() { return 1; }\n',
+    'src/beta/index.ts': 'export function getOrder() { return 2; }\n',
+  });
+  project.setText('src/alpha/index.ts', 'export function getUser() { return 1; }\n');
+  project.setText('src/beta/index.ts', 'export function badThing() { return 2; }\n');
+  const res = run(project.root, 'bash', path.join(SKILLS, 'naming-convention/linter/lint.sh'), '.', '--since', 'HEAD', '--no-color');
+  assert.equal(res.exit, 1);
+  assert.match(res.output, /src\/beta\/index\.ts.*badThing/);
+});
+
+test('fix-root handles no-newline files and pre-existing dirty tracked edits', (t) => {
+  const project = createProject(t);
+  fs.writeFileSync(path.join(project.root, 'src/no-nl.js'), 'export const broken = 1;');
+  run(project.root, 'git', 'add', 'src/no-nl.js');
+  run(project.root, 'git', 'commit', '-qm', 'add no-nl');
+  project.setText('src/add.js', '// pre-existing uncommitted comment\nexport const add = (a, b) => a - b;\n');
+  fs.appendFileSync(path.join(project.root, '.git/info/exclude'), '.fix-root\n');
+  project.setText('.fix-root/ledger', 'track | short\nrepro | false\nH1 | confirmed | src/no-nl.js:1 | wrong value | read\n');
+  runFixRoot(project.root, 'measure-repro.sh', '-n', '1', '--', 'false');
+  fs.writeFileSync(path.join(project.root, 'src/no-nl.js'), 'export const broken = 2;');
+  const res = runFixRoot(project.root, 'check-ledger.sh', '--final');
+  assert.equal(res.exit, 0, res.output);
+});
+
+test('every skill script and code file contains zero comments', async () => {
+  const { findComments } = await import('./comments.mjs');
+  const targets = [
+    'strict-core/lib/core.mjs', 'strict-core/lib/comments.mjs', 'strict-core/lib/core.test.mjs',
+    'done-gate/scripts/gate.mjs', 'done-gate/scripts/gate.test.mjs', 'done-gate/scripts/architecture.mjs', 'done-gate/scripts/usage.mjs', 'done-gate/scripts/swarm.mjs', 'done-gate/scripts/project.mjs',
+    'fix-root/scripts/bisect-run.sh', 'fix-root/scripts/check-ledger.sh', 'fix-root/scripts/measure-repro.sh', 'fix-root/scripts/verify-suite.sh', 'fix-root/scripts/verify-test-first.sh',
+    'svelte-strict/scripts/svs.mjs', 'svelte-strict/tooling/engine.mjs', 'svelte-strict/tooling/plugin/index.js', 'svelte-strict/tooling/plugin/util.js', 'svelte-strict/tooling/plugin/rules.test.mjs',
+    'pocketbase-go/scripts/pbg.mjs', 'pocketbase-go/tooling/pbcheck/main.go', 'pocketbase-go/tooling/pbcheck/checks/checks.go', 'pocketbase-go/tooling/pbcheck/checks/checks_test.go',
+    'naming-convention/linter/lint.sh', 'naming-convention/linter/nc-lint.pl',
+    'shoulder/record.js',
+  ];
+  const found = targets.flatMap((file) => findComments(file, fs.readFileSync(path.join(SKILLS, file), 'utf8')));
+  assert.deepEqual(found, []);
+});
+
+test('hook reads fd 0 in sandbox and resolves symlinked macOS paths, and late specialist fails closed', (t) => {
+  const skills = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'core-skills-fail-')));
+  t.after(() => fs.rmSync(skills, { recursive: true, force: true }));
+  for (const name of ['done-gate', 'strict-core', 'naming-convention']) fs.cpSync(path.join(SKILLS, name), path.join(skills, name), { recursive: true });
+  fs.mkdirSync(path.join(skills, 'svelte-strict/scripts'), { recursive: true });
+  fs.writeFileSync(path.join(skills, 'svelte-strict/scripts/svs.mjs'), 'process.exit(2);\n');
+  const project = createGateProject(t, { 'web/package.json': '{"devDependencies":{"svelte":"5.0.0"}}' });
+  run(project.root, process.execPath, path.join(skills, 'done-gate/scripts/gate.mjs'), 'start', 'src/**');
+  project.setText('web/src/Card.svelte', '<p>card</p>\n');
+  const finishRes = run(project.root, process.execPath, path.join(skills, 'done-gate/scripts/gate.mjs'), 'finish');
+  assert.equal(finishRes.exit, 1);
+  assert.match(finishRes.output, /✗ svelte-strict/);
+
+  const hookProject = createGateProject(t);
+  runGate(hookProject.root, 'start', 'src/**');
+  hookProject.setText('src/add.js', '// forbidden comment\nexport const add = (a, b) => a + b;\n');
+  const stopRes = spawnSync(process.execPath, [path.join(SKILLS, 'done-gate/scripts/gate.mjs'), 'hook', 'stop', '--project', hookProject.root], {
+    cwd: hookProject.root, input: '{"stop_hook_active":false}', encoding: 'utf8',
+  });
+  assert.equal(stopRes.status, 2);
+
+  const linkDir = path.join(os.tmpdir(), `core-link-${process.pid}-${Date.now()}`);
+  fs.symlinkSync(hookProject.root, linkDir);
+  t.after(() => fs.rmSync(linkDir, { force: true }));
+  const relOut = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { createCore } from ${JSON.stringify(path.join(SKILLS, 'strict-core/lib/core.mjs'))};
+    const c = createCore({ cli: 'x', tool: 'x', stateDirName: '.x', rootMarker: '.git', skillDir: ${JSON.stringify(SKILLS)}, kinds: ['task'], suppressionRe: /none/, protectedRe: /none/ });
+    console.log(c.rel(${JSON.stringify(path.join(linkDir, 'src/add.js'))}));
+  `, '--', 'run', '--project', hookProject.root], { encoding: 'utf8' });
+  assert.equal(relOut.stdout.trim(), 'src/add.js');
+});
+
+test('naming-convention --since supports relative parent and sibling directories and --json on clean diff', (t) => {
+  const project = createProject(t, {
+    'src/alpha/index.ts': 'export function getOrder() { return 1; }\n',
+    'src/beta/index.ts': 'export function getUser() { return 2; }\n',
+  });
+  const cleanJson = run(path.join(project.root, 'src/alpha'), 'bash', path.join(SKILLS, 'naming-convention/linter/lint.sh'), '../beta', '--since', 'HEAD', '--json');
+  assert.equal(cleanJson.exit, 0);
+  assert.equal(JSON.parse(cleanJson.output).errors, 0);
+
+  project.setText('src/beta/index.ts', 'export function badThing() { return 2; }\n');
+  const parentRes = run(path.join(project.root, 'src/alpha'), 'bash', path.join(SKILLS, 'naming-convention/linter/lint.sh'), '..', '--since', 'HEAD', '--json');
+  assert.equal(parentRes.exit, 1);
+  assert.equal(JSON.parse(parentRes.output).errors, 2);
 });
