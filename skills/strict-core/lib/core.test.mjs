@@ -435,16 +435,8 @@ test('fix-root handles no-newline files and pre-existing dirty tracked edits', (
 
 test('every skill script and code file contains zero comments', async () => {
   const { findComments } = await import('./comments.mjs');
-  const targets = [
-    'strict-core/lib/core.mjs', 'strict-core/lib/comments.mjs', 'strict-core/lib/core.test.mjs',
-    'arch/scripts/arch.mjs', 'arch/scripts/project-adapter.mjs', 'arch/scripts/rules.mjs', 'arch/scripts/lexer.mjs', 'arch/scripts/function-scanner.mjs', 'arch/scripts/scanner.mjs', 'arch/scripts/type-scanner.mjs', 'arch/scripts/analyzer.mjs',
-    'done-gate/scripts/gate.mjs', 'done-gate/scripts/gate.test.mjs', 'done-gate/scripts/architecture.mjs', 'done-gate/scripts/usage.mjs', 'done-gate/scripts/swarm.mjs', 'done-gate/scripts/project.mjs',
-    'fix-root/scripts/bisect-run.sh', 'fix-root/scripts/check-ledger.sh', 'fix-root/scripts/measure-repro.sh', 'fix-root/scripts/verify-suite.sh', 'fix-root/scripts/verify-test-first.sh',
-    'svelte-strict/scripts/svs.mjs', 'svelte-strict/tooling/engine.mjs', 'svelte-strict/tooling/plugin/index.js', 'svelte-strict/tooling/plugin/util.js', 'svelte-strict/tooling/plugin/rules.test.mjs',
-    'pocketbase-go/scripts/pbg.mjs', 'pocketbase-go/tooling/pbcheck/main.go', 'pocketbase-go/tooling/pbcheck/checks/checks.go', 'pocketbase-go/tooling/pbcheck/checks/checks_test.go',
-    'naming-convention/linter/lint.sh', 'naming-convention/linter/nc-lint.pl',
-    'shoulder/record.js',
-  ];
+  const targets = fs.readdirSync(SKILLS, { recursive: true })
+    .filter((file) => /\.(mjs|js|sh|go|pl)$/.test(file) && !/(^|\/)(node_modules|testdata)\//.test(file));
   const found = targets.flatMap((file) => findComments(file, fs.readFileSync(path.join(SKILLS, file), 'utf8')));
   assert.deepEqual(found, []);
 });

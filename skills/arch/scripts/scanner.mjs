@@ -62,32 +62,26 @@ const DEEP_PY_RELATIVE_RE = /^\.{4,}/;
 function findDeepRelativeImports(imports, language, addFinding) {
   const re = language === 'py' ? DEEP_PY_RELATIVE_RE : DEEP_RELATIVE_RE;
   for (const imp of imports) {
-    if (re.test(imp.spec)) {
-      addFinding('no-deep-relative-import', imp.line, SEVERITY.GATE, `Deep relative import \`${imp.spec}\`: keep imports simple via feature \`index\` entries, flat folders or a path alias.`);
-    }
+    if (re.test(imp.spec)) addFinding('no-deep-relative-import', imp.line, SEVERITY.GATE, `Deep relative import \`${imp.spec}\`: keep imports simple via feature \`index\` entries, flat folders or a path alias.`);
   }
 }
 
 const CASCADE_RULE = 'no-import-cascade';
+const MAGIC_VALUE_RULE = 'no-magic-value';
+const LANG_SVELTE = 'svelte';
 
 function findImportCascades(commentFree, language, role, addFinding) {
-  if (language !== 'js' && language !== 'svelte') return;
+  if (language !== 'js' && language !== LANG_SVELTE) return;
   const lines = commentFree.split('\n');
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx].trim();
     const starMatch = /^export\s+\*\s+(?:as\s+\w+\s+)?from\s+['"]([^'"]+)['"]/.exec(line);
-    if (starMatch) {
-      addFinding(CASCADE_RULE, idx + 1, SEVERITY.GATE, `Wildcard re-export \`export * from '${starMatch[1]}'\`: list explicit named exports in \`index.*\` only.`);
-      continue;
-    }
+    if (starMatch) { addFinding(CASCADE_RULE, idx + 1, SEVERITY.GATE, `Wildcard re-export \`export * from '${starMatch[1]}'\`: list explicit named exports in \`index.*\` only.`); continue; }
     const namedMatch = /^export\s+(?:type\s+)?\{[^}]*\}\s+from\s+['"]([^'"]+)['"]/.exec(line);
     if (!namedMatch) continue;
     const spec = namedMatch[1];
-    if (role !== FILE_ROLE.ENTRY) {
-      addFinding(CASCADE_RULE, idx + 1, SEVERITY.GATE, `Cascading re-export from \`${spec}\` inside a non-entry file: only \`index.*\` exposes feature exports.`);
-    } else if (!spec.startsWith('./') || spec.slice(2).includes('/')) {
-      addFinding(CASCADE_RULE, idx + 1, SEVERITY.GATE, `Cascading re-export from \`${spec}\` across folders: \`index.*\` only re-exports its own sibling modules.`);
-    }
+    if (role !== FILE_ROLE.ENTRY) addFinding(CASCADE_RULE, idx + 1, SEVERITY.GATE, `Cascading re-export from \`${spec}\` inside a non-entry file: only \`index.*\` exposes feature exports.`);
+    else if (!spec.startsWith('./') || spec.slice(2).includes('/')) addFinding(CASCADE_RULE, idx + 1, SEVERITY.GATE, `Cascading re-export from \`${spec}\` across folders: \`index.*\` only re-exports its own sibling modules.`);
   }
 }
 
@@ -102,25 +96,28 @@ function isConstantBlock(fn, language) {
   return false;
 }
 
-function findMagicValueFindings({ commentFree, codeOnly, language, functions, addFinding }) {
+function findMagicStringFindings(commentFree, language, addFinding) {
   const stringCounts = new Map();
   const stringLines = new Map();
   const lines = commentFree.split('\n');
   for (let idx = 0; idx < lines.length; idx++) {
     const trimmed = lines[idx].trim();
     if (!trimmed || /^(?:import|export\s+.*from|from)\b/.test(trimmed) || isConstDeclarationLine(trimmed, language)) continue;
-    for (const match of lines[idx].matchAll(/(['"])([^'"\\]{4,})\1/g)) {
+    for (const match of lines[idx].matchAll(/(['"])((?:\\.|(?!\1)[^\\\n])*)\1/g)) {
       const value = match[2];
+      if (value.length < LIMITS.magicStringMinLength) continue;
       if (JS_TYPEOF_STRINGS.has(value) || /[\\/^$*+?()[\]{}|]/.test(value) || value.startsWith('http') || value.startsWith('./') || value.startsWith('../')) continue;
       stringCounts.set(value, (stringCounts.get(value) ?? 0) + 1);
       if (!stringLines.has(value)) stringLines.set(value, idx + 1);
     }
   }
   for (const [value, count] of stringCounts) {
-    if (count >= LIMITS.magicStringRepeatGate) {
-      addFinding('no-magic-value', stringLines.get(value), SEVERITY.GATE, `Magic string \`${value}\` repeated ${count} times: group it into a named constant or enum.`);
-    }
+    if (count >= LIMITS.magicStringRepeatGate) addFinding(MAGIC_VALUE_RULE, stringLines.get(value), SEVERITY.GATE, `Magic string \`${value}\` repeated ${count} times: group it into a named constant or enum.`);
   }
+}
+
+function findMagicValueFindings({ commentFree, language, functions, addFinding }) {
+  findMagicStringFindings(commentFree, language, addFinding);
   for (const fn of functions) {
     if (isConstantBlock(fn, language)) continue;
     const bodyLines = fn.body.split('\n');
@@ -129,7 +126,7 @@ function findMagicValueFindings({ commentFree, codeOnly, language, functions, ad
       if (!trimmed || isConstDeclarationLine(trimmed, language)) continue;
       const numMatch = /(^|[^\w.$])(\d+(?:\.\d+)?)(?![\w.$])/.exec(trimmed);
       if (numMatch && !TRIVIAL_NUMBERS.has(numMatch[2])) {
-        addFinding('no-magic-value', fn.line + offset + 1, SEVERITY.GATE, `Magic number \`${numMatch[2]}\` inside \`${fn.name}\`: extract it into a grouped constant or enum.`);
+        addFinding(MAGIC_VALUE_RULE, fn.line + offset + 1, SEVERITY.GATE, `Magic number \`${numMatch[2]}\` inside \`${fn.name}\`: extract it into a grouped constant or enum.`);
         break;
       }
     }
@@ -137,7 +134,7 @@ function findMagicValueFindings({ commentFree, codeOnly, language, functions, ad
 }
 
 function findCorePurityFindings({ relFile, text, role, language, imports, commentFree, codeOnly, addFinding }) {
-  const ioProfile = IO_PATTERNS[language === 'svelte' ? 'js' : language];
+  const ioProfile = IO_PATTERNS[language === LANG_SVELTE ? 'js' : language];
   if (role === FILE_ROLE.CORE && ioProfile) {
     for (const imp of imports) if (ioProfile.imports.test(imp.spec)) addFinding('pure-core-no-io', imp.line, SEVERITY.GATE, `Core module imports I/O package \`${imp.spec}\`: move I/O to an adapter and pass data or a port function.`);
     for (const [re, label] of ioProfile.calls) { const hit = re.exec(codeOnly); if (hit) addFinding('pure-core-no-io', countLineAt(codeOnly, hit.index), SEVERITY.GATE, `Core module calls \`${label}\`: keep Functional Core free of I/O and environment reads.`); }
@@ -150,7 +147,7 @@ function findCorePurityFindings({ relFile, text, role, language, imports, commen
     const anyHit = anyRe?.exec(commentFree);
     if (anyHit) addFinding('no-any-outside-adapter', countLineAt(commentFree, anyHit.index), SEVERITY.GATE, 'Weak `any` type in Functional Core: parse external shapes at the adapter boundary.');
   }
-  if (language === 'js' || language === 'svelte') {
+  if (language === 'js' || language === LANG_SVELTE) {
     for (const match of codeOnly.matchAll(/\bvar\s+[A-Za-z_$[{]/g)) addFinding('no-var', countLineAt(codeOnly, match.index), SEVERITY.GATE, '`var` binding: use `const` (or narrow local `let`).');
   }
   if (language === 'js' || (language === 'go' && role === FILE_ROLE.CORE)) {
@@ -182,7 +179,7 @@ export function validateSourceText(relFile, text, role) {
   findCorePurityFindings({ relFile, text, role, language, imports, commentFree, codeOnly, addFinding });
 
   const functions = listSourceFunctions(codeOnly, language);
-  findMagicValueFindings({ commentFree, codeOnly, language, functions, addFinding });
+  findMagicValueFindings({ commentFree, language, functions, addFinding });
   const langKey = language === 'py' ? 'py' : language === 'go' ? 'go' : 'js';
   for (const fn of functions) {
     if (fn.params.length > LIMITS.maxParams) addFinding('max-params', fn.line, SEVERITY.GATE, `Function \`${fn.name}\` takes ${fn.params.length} parameters (max ${LIMITS.maxParams}): group cohesive inputs or inject ports via a factory.`);

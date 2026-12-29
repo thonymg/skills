@@ -123,6 +123,17 @@ arch verify src/order/cycle-a.ts
 expect "circular import blocks" 1 "$RC" "$OUT" "arch/no-cycle"
 rm "$P/src/order/cycle-a.ts" "$P/src/order/cycle-b.ts"
 
+echo "── magic strings around constants ──────────────────────────"
+make_project constants
+arch start "**" --kind refactor >/dev/null
+repeated="export function listStates() { return ['pending', 'pending', 'pending']; }"
+printf "const OPEN_MARK = '{';\n%s\n" "$repeated" > "$P/src/order/order-marks.ts"
+arch verify src/order/order-marks.ts
+has "a brace inside a constant string does not blind the scan" "$OUT" "Magic string \`pending\`"
+printf "export const ORDER_STATE = {\n  draft: 'pending',\n  sent: 'pending',\n  held: 'pending',\n};\n" > "$P/src/order/order-states.ts"
+arch verify src/order/order-states.ts
+has "strings repeated inside a constant object are reported" "$OUT" "Magic string \`pending\`"
+
 echo "── purity: Functional Core vs Imperative Shell ─────────────"
 make_project purity
 arch start "src/**" --kind refactor >/dev/null

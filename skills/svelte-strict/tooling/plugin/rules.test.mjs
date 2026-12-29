@@ -21,209 +21,209 @@ for (const [folder, index] of Object.entries({
 const KIT = { svelteStrict: { kit: '2.50.0', kitMajor: 2 } };
 const SHADCN = { svelteStrict: { kit: '2.50.0', kitMajor: 2, shadcn: { uiAlias: '$lib/components/ui', uiDir: UI, iconLibrary: 'lucide' } } };
 const C = '/p/src/routes/C.svelte';
-const sv = (code, extra = {}) => ({ code, filename: C, ...extra });
-const tsf = (code, filename, extra = {}) => ({ code, filename, languageOptions: { parser: tseslint.parser }, ...extra });
-const err = (n = 1) => ({ errors: n });
+const buildSv = (code, extra = {}) => ({ code, filename: C, ...extra });
+const buildTsf = (code, filename, extra = {}) => ({ code, filename, languageOptions: { parser: tseslint.parser }, ...extra });
+const buildErr = (n = 1) => ({ errors: n });
 const imp = `<script>import * as Dialog from '$lib/components/ui/dialog'; import * as Select from '$lib/components/ui/select'; import { Button } from '$lib/components/ui/button'; import * as Tabs from '$lib/components/ui/tabs'; import * as Avatar from '$lib/components/ui/avatar'; import * as Field from '$lib/components/ui/field'; import * as InputGroup from '$lib/components/ui/input-group'; import { Input } from '$lib/components/ui/input'; import { Skeleton } from '$lib/components/ui/skeleton'; import SearchIcon from '@lucide/svelte/icons/search';</script>`;
-const ui = (markup, extra = {}) => sv(imp + markup, { settings: SHADCN, ...extra });
+const buildUi = (markup, extra = {}) => buildSv(imp + markup, { settings: SHADCN, ...extra });
 
 const cases = {
   'derived-with-function': {
-    valid: [sv('<script>let a = $state(1); let b = $derived(a * 2); let c = $derived.by(() => a);</script>')],
-    invalid: [{ ...sv('<script>let a = $state(1); let b = $derived(() => a * 2);</script>'), ...err() }],
+    valid: [buildSv('<script>let a = $state(1); let b = $derived(a * 2); let c = $derived.by(() => a);</script>')],
+    invalid: [{ ...buildSv('<script>let a = $state(1); let b = $derived(() => a * 2);</script>'), ...buildErr() }],
   },
   'no-destructure-reactive': {
-    valid: [sv('<script>let s = $state({ a: 1 }); function f() { const { a } = s; return a; } let { x } = $props();</script>')],
+    valid: [buildSv('<script>let s = $state({ a: 1 }); function f() { const { a } = s; return a; } let { x } = $props();</script>')],
     invalid: [
-      { ...sv('<script>let s = $state({ a: 1 }); const { a } = s;</script>'), ...err() },
-      { ...sv('<script>let props = $props(); const { a } = props;</script>'), ...err() },
+      { ...buildSv('<script>let s = $state({ a: 1 }); const { a } = s;</script>'), ...buildErr() },
+      { ...buildSv('<script>let props = $props(); const { a } = props;</script>'), ...buildErr() },
     ],
   },
   'no-export-primitive-state': {
-    valid: [tsf('export const store = $state({ count: 0 });', '/p/src/lib/s.svelte.ts'), tsf('export const n = $state(0);', '/p/src/lib/plain.ts')],
-    invalid: [{ ...tsf('export const count = $state(0);', '/p/src/lib/s.svelte.ts'), ...err() }],
+    valid: [buildTsf('export const store = $state({ count: 0 });', '/p/src/lib/s.svelte.ts'), buildTsf('export const n = $state(0);', '/p/src/lib/plain.ts')],
+    invalid: [{ ...buildTsf('export const count = $state(0);', '/p/src/lib/s.svelte.ts'), ...buildErr() }],
   },
   'prop-derived-without-derived': {
-    valid: [sv("<script>let { type } = $props(); let color = $derived(type === 'x' ? 'a' : 'b'); const f = () => type; let init = $state(type);</script>")],
-    invalid: [{ ...sv("<script>let { type } = $props(); let color = type === 'x' ? 'a' : 'b';</script>"), ...err() }],
+    valid: [buildSv("<script>let { type } = $props(); let color = $derived(type === 'x' ? 'a' : 'b'); const f = () => type; let init = $state(type);</script>")],
+    invalid: [{ ...buildSv("<script>let { type } = $props(); let color = type === 'x' ? 'a' : 'b';</script>"), ...buildErr() }],
   },
   'no-prop-mutation': {
-    valid: [sv('<script>let { item = $bindable() } = $props(); function f() { item.count++; }</script>'), sv('<script>let { item } = $props(); let local = $state({ n: 0 }); function f() { local.n++; }</script>')],
-    invalid: [{ ...sv('<script>let { item } = $props(); function f() { item.count += 1; }</script>'), ...err() }],
+    valid: [buildSv('<script>let { item = $bindable() } = $props(); function f() { item.count++; }</script>'), buildSv('<script>let { item } = $props(); let local = $state({ n: 0 }); function f() { local.n++; }</script>')],
+    invalid: [{ ...buildSv('<script>let { item } = $props(); function f() { item.count += 1; }</script>'), ...buildErr() }],
   },
   'no-bind-non-bindable-prop': {
-    valid: [sv('<script>let { value = $bindable() } = $props();</script><input bind:value={value} />'), sv('<script>let v = $state(1);</script><input bind:value={v} />')],
-    invalid: [{ ...sv('<script>let { value } = $props();</script><input bind:value={value} />'), ...err() }],
+    valid: [buildSv('<script>let { value = $bindable() } = $props();</script><input bind:value={value} />'), buildSv('<script>let v = $state(1);</script><input bind:value={v} />')],
+    invalid: [{ ...buildSv('<script>let { value } = $props();</script><input bind:value={value} />'), ...buildErr() }],
   },
   'effect-needs-cleanup': {
-    valid: [sv('<script>$effect(() => { const id = setInterval(() => {}, 1); return () => clearInterval(id); });</script>')],
+    valid: [buildSv('<script>$effect(() => { const id = setInterval(() => {}, 1); return () => clearInterval(id); });</script>')],
     invalid: [
-      { ...sv('<script>$effect(() => { setInterval(() => {}, 1); });</script>'), ...err() },
-      { ...sv('<script>$effect(() => { const o = new ResizeObserver(() => {}); o.observe(document.body); });</script>'), ...err() },
+      { ...buildSv('<script>$effect(() => { setInterval(() => {}, 1); });</script>'), ...buildErr() },
+      { ...buildSv('<script>$effect(() => { const o = new ResizeObserver(() => {}); o.observe(document.body); });</script>'), ...buildErr() },
     ],
   },
   'effect-fetch-needs-abort': {
-    valid: [sv('<script>$effect(() => { const c = new AbortController(); fetch("/a", { signal: c.signal }); return () => c.abort(); });</script>')],
-    invalid: [{ ...sv('<script>let d = $state(); $effect(() => { fetch("/a").then((r) => (d = r)); });</script>'), ...err() }],
+    valid: [buildSv('<script>$effect(() => { const c = new AbortController(); fetch("/a", { signal: c.signal }); return () => c.abort(); });</script>')],
+    invalid: [{ ...buildSv('<script>let d = $state(); $effect(() => { fetch("/a").then((r) => (d = r)); });</script>'), ...buildErr() }],
   },
   'no-browser-guard-in-effect': {
-    valid: [sv('<script>$effect(() => { document.title = "x"; });</script>')],
+    valid: [buildSv('<script>$effect(() => { document.title = "x"; });</script>')],
     invalid: [
-      { ...sv('<script>import { browser } from "$app/environment"; $effect(() => { if (browser) { document.title = "x"; } });</script>'), ...err() },
-      { ...sv('<script>if (typeof window !== "undefined") { $effect(() => {}); }</script>'), ...err() },
+      { ...buildSv('<script>import { browser } from "$app/environment"; $effect(() => { if (browser) { document.title = "x"; } });</script>'), ...buildErr() },
+      { ...buildSv('<script>if (typeof window !== "undefined") { $effect(() => {}); }</script>'), ...buildErr() },
     ],
   },
   'effect-root-dispose': {
-    valid: [sv('<script>const dispose = $effect.root(() => {});</script>')],
-    invalid: [{ ...sv('<script>$effect.root(() => {});</script>'), ...err() }],
+    valid: [buildSv('<script>const dispose = $effect.root(() => {});</script>')],
+    invalid: [{ ...buildSv('<script>$effect.root(() => {});</script>'), ...buildErr() }],
   },
   'snapshot-before-clone': {
-    valid: [sv('<script>let s = $state({ a: 1 }); structuredClone($state.snapshot(s)); let r = $state.raw({}); structuredClone(r);</script>')],
-    invalid: [{ ...sv('<script>let s = $state({ a: 1 }); structuredClone(s); worker.postMessage(s.a);</script>'), ...err(2) }],
+    valid: [buildSv('<script>let s = $state({ a: 1 }); structuredClone($state.snapshot(s)); let r = $state.raw({}); structuredClone(r);</script>')],
+    invalid: [{ ...buildSv('<script>let s = $state({ a: 1 }); structuredClone(s); worker.postMessage(s.a);</script>'), ...buildErr(2) }],
   },
   'no-imported-runes': {
-    valid: [sv("<script>import { tick } from 'svelte';</script>")],
-    invalid: [{ ...sv("<script>import { $state } from 'svelte';</script>"), ...err() }],
+    valid: [buildSv("<script>import { tick } from 'svelte';</script>")],
+    invalid: [{ ...buildSv("<script>import { $state } from 'svelte';</script>"), ...buildErr() }],
   },
   'no-store-as-state': {
-    valid: [tsf("import { readable } from 'svelte/store';", '/p/src/lib/a.ts')],
-    invalid: [{ ...tsf("import { writable } from 'svelte/store';", '/p/src/lib/a.ts'), ...err() }],
+    valid: [buildTsf("import { readable } from 'svelte/store';", '/p/src/lib/a.ts')],
+    invalid: [{ ...buildTsf("import { writable } from 'svelte/store';", '/p/src/lib/a.ts'), ...buildErr() }],
   },
   'store-usage': {
-    valid: [tsf("import { writable } from 'svelte/store';", '/p/src/lib/a.ts')],
-    invalid: [{ ...tsf("import { readable, get } from 'svelte/store';", '/p/src/lib/a.ts'), ...err(2) }],
+    valid: [buildTsf("import { writable } from 'svelte/store';", '/p/src/lib/a.ts')],
+    invalid: [{ ...buildTsf("import { readable, get } from 'svelte/store';", '/p/src/lib/a.ts'), ...buildErr(2) }],
   },
   'ssr-shared-state': {
-    valid: [tsf('export const s = $state({ a: 1 });', '/p/src/lib/client.svelte.ts', { settings: KIT }), tsf('export function f() { const s = $state(0); }', '/p/src/lib/server/x.svelte.ts', { settings: KIT })],
+    valid: [buildTsf('export const s = $state({ a: 1 });', '/p/src/lib/client.svelte.ts', { settings: KIT }), buildTsf('export function f() { const s = $state(0); }', '/p/src/lib/server/x.svelte.ts', { settings: KIT })],
     invalid: [
-      { ...tsf('export const s = $state({ a: 1 });', '/p/src/lib/server/x.svelte.ts', { settings: KIT }), ...err() },
-      { ...tsf('export const s = $state({ a: 1 });', '/p/src/lib/shared.svelte.ts', { settings: { svelteStrict: { ...KIT.svelteStrict, serverReachable: ['/p/src/lib/shared.svelte.ts'] } } }), ...err() },
+      { ...buildTsf('export const s = $state({ a: 1 });', '/p/src/lib/server/x.svelte.ts', { settings: KIT }), ...buildErr() },
+      { ...buildTsf('export const s = $state({ a: 1 });', '/p/src/lib/shared.svelte.ts', { settings: { svelteStrict: { ...KIT.svelteStrict, serverReachable: ['/p/src/lib/shared.svelte.ts'] } } }), ...buildErr() },
     ],
   },
   'ssr-module-state': {
-    valid: [tsf('let n = 0; export const get = () => n;', '/p/src/lib/a.ts', { settings: KIT }), sv('<script>let n = $state(0);</script>', { settings: KIT })],
+    valid: [buildTsf('let n = 0; export const get = () => n;', '/p/src/lib/a.ts', { settings: KIT }), buildSv('<script>let n = $state(0);</script>', { settings: KIT })],
     invalid: [
-      { ...tsf('let n = 0; export const inc = () => { n++; };', '/p/src/lib/a.ts', { settings: KIT }), ...err() },
-      { ...sv('<script module>let n = $state(0);</script>', { settings: KIT }), ...err() },
+      { ...buildTsf('let n = 0; export const inc = () => { n++; };', '/p/src/lib/a.ts', { settings: KIT }), ...buildErr() },
+      { ...buildSv('<script module>let n = $state(0);</script>', { settings: KIT }), ...buildErr() },
     ],
   },
   'load-use-event-fetch': {
-    valid: [tsf('export async function load({ fetch }) { return fetch("/a"); }', '/p/src/routes/+page.ts', { settings: KIT })],
-    invalid: [{ ...tsf('export const load = async () => { const r = await fetch("/a"); return {}; };', '/p/src/routes/+page.ts', { settings: KIT }), ...err() }],
+    valid: [buildTsf('export async function load({ fetch }) { return fetch("/a"); }', '/p/src/routes/+page.ts', { settings: KIT })],
+    invalid: [{ ...buildTsf('export const load = async () => { const r = await fetch("/a"); return {}; };', '/p/src/routes/+page.ts', { settings: KIT }), ...buildErr() }],
   },
   'no-swallowed-redirect': {
-    valid: [tsf("import { redirect } from '@sveltejs/kit'; export function load() { try { x(); } catch (e) { throw e; } redirect(303, '/'); }", '/p/src/routes/+page.server.ts', { settings: KIT })],
-    invalid: [{ ...tsf("import { redirect } from '@sveltejs/kit'; export function load() { try { redirect(303, '/'); } catch (e) { console.log(e); } }", '/p/src/routes/+page.server.ts', { settings: KIT }), ...err() }],
+    valid: [buildTsf("import { redirect } from '@sveltejs/kit'; export function load() { try { x(); } catch (e) { throw e; } redirect(303, '/'); }", '/p/src/routes/+page.server.ts', { settings: KIT })],
+    invalid: [{ ...buildTsf("import { redirect } from '@sveltejs/kit'; export function load() { try { redirect(303, '/'); } catch (e) { console.log(e); } }", '/p/src/routes/+page.server.ts', { settings: KIT }), ...buildErr() }],
   },
   'form-post-enhance': {
-    valid: [sv('<script>import { enhance } from "$app/forms";</script><form method="POST" use:enhance></form><form method="GET"></form>', { settings: KIT })],
-    invalid: [{ ...sv('<form method="post"></form>', { settings: KIT }), ...err() }],
+    valid: [buildSv('<script>import { enhance } from "$app/forms";</script><form method="POST" use:enhance></form><form method="GET"></form>', { settings: KIT })],
+    invalid: [{ ...buildSv('<form method="post"></form>', { settings: KIT }), ...buildErr() }],
   },
   'remote-needs-schema': {
-    valid: [tsf("import { query } from '$app/server'; import * as v from 'valibot'; export const q = query(v.string(), async (id) => id); export const all = query(async () => []);", '/p/src/lib/a.remote.ts', { settings: KIT })],
-    invalid: [{ ...tsf("import { query } from '$app/server'; export const q = query(async (id) => id);", '/p/src/lib/a.remote.ts', { settings: KIT }), ...err() }],
+    valid: [buildTsf("import { query } from '$app/server'; import * as v from 'valibot'; export const q = query(v.string(), async (id) => id); export const all = query(async () => []);", '/p/src/lib/a.remote.ts', { settings: KIT })],
+    invalid: [{ ...buildTsf("import { query } from '$app/server'; export const q = query(async (id) => id);", '/p/src/lib/a.remote.ts', { settings: KIT }), ...buildErr() }],
   },
   'locals-only-in-handle': {
-    valid: [tsf('export const handle = async ({ event, resolve }) => { event.locals.user = 1; return resolve(event); };', '/p/src/hooks.server.ts', { settings: KIT })],
-    invalid: [{ ...tsf('export async function load({ locals }) { locals.user = 1; }', '/p/src/routes/+page.server.ts', { settings: KIT }), ...err() }],
+    valid: [buildTsf('export const handle = async ({ event, resolve }) => { event.locals.user = 1; return resolve(event); };', '/p/src/hooks.server.ts', { settings: KIT })],
+    invalid: [{ ...buildTsf('export async function load({ locals }) { locals.user = 1; }', '/p/src/routes/+page.server.ts', { settings: KIT }), ...buildErr() }],
   },
   'handle-calls-resolve': {
-    valid: [tsf('export const handle = async ({ event, resolve }) => resolve(event);', '/p/src/hooks.server.ts', { settings: KIT })],
-    invalid: [{ ...tsf('export async function handle({ event, resolve }) { return new Response("x"); }', '/p/src/hooks.server.ts', { settings: KIT }), ...err() }],
+    valid: [buildTsf('export const handle = async ({ event, resolve }) => resolve(event);', '/p/src/hooks.server.ts', { settings: KIT })],
+    invalid: [{ ...buildTsf('export async function handle({ event, resolve }) { return new Response("x"); }', '/p/src/hooks.server.ts', { settings: KIT }), ...buildErr() }],
   },
   'csrf-safe': {
-    valid: [tsf("export default { kit: { csrf: { trustedOrigins: ['https://a.com'] } } };", '/p/svelte.config.js', { settings: KIT })],
-    invalid: [{ ...tsf("export default { kit: { csrf: { checkOrigin: false, trustedOrigins: ['*'] } } };", '/p/svelte.config.js', { settings: KIT }), ...err(2) }],
+    valid: [buildTsf("export default { kit: { csrf: { trustedOrigins: ['https://a.com'] } } };", '/p/svelte.config.js', { settings: KIT })],
+    invalid: [{ ...buildTsf("export default { kit: { csrf: { checkOrigin: false, trustedOrigins: ['*'] } } };", '/p/svelte.config.js', { settings: KIT }), ...buildErr(2) }],
   },
   'typed-props': {
-    valid: [sv('<script lang="ts">interface Props { a: number } let { a }: Props = $props();</script>'), sv('<script>let { a } = $props();</script>')],
-    invalid: [{ ...sv('<script lang="ts">let { a } = $props();</script>'), ...err() }],
+    valid: [buildSv('<script lang="ts">interface Props { a: number } let { a }: Props = $props();</script>'), buildSv('<script>let { a } = $props();</script>')],
+    invalid: [{ ...buildSv('<script lang="ts">let { a } = $props();</script>'), ...buildErr() }],
   },
   'kit-typed-page-props': {
-    valid: [sv("<script lang=\"ts\">import type { PageProps } from './$types'; let { data }: PageProps = $props();</script>", { filename: '/p/src/routes/+page.svelte', settings: KIT })],
-    invalid: [{ ...sv('<script lang="ts">let { data }: { data: any } = $props();</script>', { filename: '/p/src/routes/+page.svelte', settings: KIT }), ...err() }],
+    valid: [buildSv("<script lang=\"ts\">import type { PageProps } from './$types'; let { data }: PageProps = $props();</script>", { filename: '/p/src/routes/+page.svelte', settings: KIT })],
+    invalid: [{ ...buildSv('<script lang="ts">let { data }: { data: any } = $props();</script>', { filename: '/p/src/routes/+page.svelte', settings: KIT }), ...buildErr() }],
   },
   'kit-typed-load': {
-    valid: [tsf("import type { PageLoad } from './$types'; export const load: PageLoad = async () => ({});", '/p/src/routes/+page.ts', { settings: KIT })],
-    invalid: [{ ...tsf('export async function load() { return {}; }', '/p/src/routes/+page.ts', { settings: KIT }), ...err() }],
+    valid: [buildTsf("import type { PageLoad } from './$types'; export const load: PageLoad = async () => ({});", '/p/src/routes/+page.ts', { settings: KIT })],
+    invalid: [{ ...buildTsf('export async function load() { return {}; }', '/p/src/routes/+page.ts', { settings: KIT }), ...buildErr() }],
   },
   'test-no-sleep': {
-    valid: [tsf('import { flushSync } from "svelte"; flushSync();', '/p/src/a.test.ts')],
-    invalid: [{ ...tsf('await new Promise((r) => setTimeout(r, 50));', '/p/src/a.test.ts'), ...err() }],
+    valid: [buildTsf('import { flushSync } from "svelte"; flushSync();', '/p/src/a.test.ts')],
+    invalid: [{ ...buildTsf('await new Promise((r) => setTimeout(r, 50));', '/p/src/a.test.ts'), ...buildErr() }],
   },
   'shadcn-no-space-utils': {
-    valid: [ui('<div class="flex flex-col gap-4"></div>'), sv('<div class="space-y-2"></div>')],
-    invalid: [{ ...ui('<div class="md:space-y-4 space-x-2"></div>'), ...err(2) }],
+    valid: [buildUi('<div class="flex flex-col gap-4"></div>'), buildSv('<div class="space-y-2"></div>')],
+    invalid: [{ ...buildUi('<div class="md:space-y-4 space-x-2"></div>'), ...buildErr(2) }],
   },
   'shadcn-size-truncate': {
-    valid: [ui('<div class="size-10 w-4 h-6 truncate"></div>')],
-    invalid: [{ ...ui('<div class="w-10 h-10 overflow-hidden text-ellipsis whitespace-nowrap"></div>'), ...err(2) }],
+    valid: [buildUi('<div class="size-10 w-4 h-6 truncate"></div>')],
+    invalid: [{ ...buildUi('<div class="w-10 h-10 overflow-hidden text-ellipsis whitespace-nowrap"></div>'), ...buildErr(2) }],
   },
   'shadcn-semantic-colors': {
-    valid: [ui('<div class="bg-primary text-muted-foreground border-border text-sm text-[13px]"></div>')],
-    invalid: [{ ...ui('<div class="bg-blue-500 text-[#fff] dark:bg-background hover:text-white/80"></div>'), ...err(4) }],
+    valid: [buildUi('<div class="bg-primary text-muted-foreground border-border text-sm text-[13px]"></div>')],
+    invalid: [{ ...buildUi('<div class="bg-blue-500 text-[#fff] dark:bg-background hover:text-white/80"></div>'), ...buildErr(4) }],
   },
   'shadcn-no-overlay-z': {
-    valid: [ui('<Dialog.Root><Dialog.Content class="max-w-md"><Dialog.Title>t</Dialog.Title></Dialog.Content></Dialog.Root><div class="z-10"></div>')],
-    invalid: [{ ...ui('<Dialog.Root><Dialog.Content class="z-50"><Dialog.Title>t</Dialog.Title></Dialog.Content></Dialog.Root>'), ...err() }],
+    valid: [buildUi('<Dialog.Root><Dialog.Content class="max-w-md"><Dialog.Title>t</Dialog.Title></Dialog.Content></Dialog.Root><div class="z-10"></div>')],
+    invalid: [{ ...buildUi('<Dialog.Root><Dialog.Content class="z-50"><Dialog.Title>t</Dialog.Title></Dialog.Content></Dialog.Root>'), ...buildErr() }],
   },
   'shadcn-class-cn': {
-    valid: [ui("<div class={cn('a', active && 'b')}></div><div class={['a', active && 'b']}></div><div class=\"a {b}\"></div>")],
-    invalid: [{ ...ui("<div class=\"a {active ? 'b' : ''}\"></div><div class={`a ${active ? 'b' : ''}`}></div>"), ...err(2) }],
+    valid: [buildUi("<div class={cn('a', active && 'b')}></div><div class={['a', active && 'b']}></div><div class=\"a {b}\"></div>")],
+    invalid: [{ ...buildUi("<div class=\"a {active ? 'b' : ''}\"></div><div class={`a ${active ? 'b' : ''}`}></div>"), ...buildErr(2) }],
   },
   'shadcn-item-in-group': {
-    valid: [ui('<Select.Root><Select.Content><Select.Group><Select.Item value="a">A</Select.Item></Select.Group></Select.Content></Select.Root>')],
-    invalid: [{ ...ui('<Select.Root><Select.Content><Select.Item value="a">A</Select.Item></Select.Content></Select.Root>'), ...err() }],
+    valid: [buildUi('<Select.Root><Select.Content><Select.Group><Select.Item value="a">A</Select.Item></Select.Group></Select.Content></Select.Root>')],
+    invalid: [{ ...buildUi('<Select.Root><Select.Content><Select.Item value="a">A</Select.Item></Select.Content></Select.Root>'), ...buildErr() }],
   },
   'shadcn-overlay-title': {
-    valid: [ui('<Dialog.Content>{#if x}<Dialog.Title class="sr-only">t</Dialog.Title>{/if}</Dialog.Content>')],
-    invalid: [{ ...ui('<Dialog.Content><p>body</p></Dialog.Content>'), ...err() }],
+    valid: [buildUi('<Dialog.Content>{#if x}<Dialog.Title class="sr-only">t</Dialog.Title>{/if}</Dialog.Content>')],
+    invalid: [{ ...buildUi('<Dialog.Content><p>body</p></Dialog.Content>'), ...buildErr() }],
   },
   'shadcn-tabs-trigger-in-list': {
-    valid: [ui('<Tabs.Root><Tabs.List><Tabs.Trigger value="a">A</Tabs.Trigger></Tabs.List></Tabs.Root>')],
-    invalid: [{ ...ui('<Tabs.Root><Tabs.Trigger value="a">A</Tabs.Trigger></Tabs.Root>'), ...err() }],
+    valid: [buildUi('<Tabs.Root><Tabs.List><Tabs.Trigger value="a">A</Tabs.Trigger></Tabs.List></Tabs.Root>')],
+    invalid: [{ ...buildUi('<Tabs.Root><Tabs.Trigger value="a">A</Tabs.Trigger></Tabs.Root>'), ...buildErr() }],
   },
   'shadcn-avatar-fallback': {
-    valid: [ui('<Avatar.Root><Avatar.Image src="/u.png" alt="u" /><Avatar.Fallback>U</Avatar.Fallback></Avatar.Root>')],
-    invalid: [{ ...ui('<Avatar.Root><Avatar.Image src="/u.png" alt="u" /></Avatar.Root>'), ...err() }],
+    valid: [buildUi('<Avatar.Root><Avatar.Image src="/u.png" alt="u" /><Avatar.Fallback>U</Avatar.Fallback></Avatar.Root>')],
+    invalid: [{ ...buildUi('<Avatar.Root><Avatar.Image src="/u.png" alt="u" /></Avatar.Root>'), ...buildErr() }],
   },
   'shadcn-button-no-loading-prop': {
-    valid: [ui('<Button disabled={p}>Save</Button>')],
-    invalid: [{ ...ui('<Button isLoading={p}>Save</Button>'), ...err() }],
+    valid: [buildUi('<Button disabled={p}>Save</Button>')],
+    invalid: [{ ...buildUi('<Button isLoading={p}>Save</Button>'), ...buildErr() }],
   },
   'shadcn-inputgroup-controls': {
-    valid: [ui('<InputGroup.Root><InputGroup.Input /></InputGroup.Root><Input />')],
-    invalid: [{ ...ui('<InputGroup.Root><Input /></InputGroup.Root>'), ...err() }],
+    valid: [buildUi('<InputGroup.Root><InputGroup.Input /></InputGroup.Root><Input />')],
+    invalid: [{ ...buildUi('<InputGroup.Root><Input /></InputGroup.Root>'), ...buildErr() }],
   },
   'shadcn-field-state-pair': {
-    valid: [ui('<Field.Field data-invalid={bad}><Input aria-invalid={bad} /></Field.Field>')],
+    valid: [buildUi('<Field.Field data-invalid={bad}><Input aria-invalid={bad} /></Field.Field>')],
     invalid: [
-      { ...ui('<Field.Field data-invalid><Input /></Field.Field>'), ...err() },
-      { ...ui('<Field.Field><Input aria-invalid /></Field.Field>'), ...err() },
+      { ...buildUi('<Field.Field data-invalid><Input /></Field.Field>'), ...buildErr() },
+      { ...buildUi('<Field.Field><Input aria-invalid /></Field.Field>'), ...buildErr() },
     ],
   },
   'shadcn-button-icon': {
-    valid: [ui('<Button><SearchIcon data-icon="inline-start" />Search</Button><Button size="icon"><SearchIcon /></Button>')],
-    invalid: [{ ...ui('<Button><SearchIcon class="size-4" />Search</Button>'), ...err(2) }],
+    valid: [buildUi('<Button><SearchIcon data-icon="inline-start" />Search</Button><Button size="icon"><SearchIcon /></Button>')],
+    invalid: [{ ...buildUi('<Button><SearchIcon class="size-4" />Search</Button>'), ...buildErr(2) }],
   },
   'shadcn-icon-library': {
-    valid: [ui('')],
-    invalid: [{ ...sv("<script>import { Search } from '@tabler/icons-svelte';</script>", { settings: SHADCN }), ...err() }],
+    valid: [buildUi('')],
+    invalid: [{ ...buildSv("<script>import { Search } from '@tabler/icons-svelte';</script>", { settings: SHADCN }), ...buildErr() }],
   },
   'shadcn-imports': {
-    valid: [ui(''), sv("<script>import { useSidebar } from '$lib/components/ui/sidebar'; import { Button } from '$lib/components/ui/button';</script>", { settings: SHADCN })],
+    valid: [buildUi(''), buildSv("<script>import { useSidebar } from '$lib/components/ui/sidebar'; import { Button } from '$lib/components/ui/button';</script>", { settings: SHADCN })],
     invalid: [
-      { ...sv("<script>import { Button } from '../components/ui/button';</script>", { settings: SHADCN }), ...err() },
-      { ...sv("<script>import * as Button from '$lib/components/ui/button'; import { Content } from '$lib/components/ui/dialog';</script>", { settings: SHADCN }), ...err(2) },
+      { ...buildSv("<script>import { Button } from '../components/ui/button';</script>", { settings: SHADCN }), ...buildErr() },
+      { ...buildSv("<script>import * as Button from '$lib/components/ui/button'; import { Content } from '$lib/components/ui/dialog';</script>", { settings: SHADCN }), ...buildErr(2) },
     ],
   },
   'shadcn-toast-sonner': {
-    valid: [sv("<script>import { toast } from 'svelte-sonner';</script>", { settings: SHADCN })],
-    invalid: [{ ...sv("<script>import toast from 'svelte-french-toast';</script>", { settings: SHADCN }), ...err() }],
+    valid: [buildSv("<script>import { toast } from 'svelte-sonner';</script>", { settings: SHADCN })],
+    invalid: [{ ...buildSv("<script>import toast from 'svelte-french-toast';</script>", { settings: SHADCN }), ...buildErr() }],
   },
   'shadcn-skeleton': {
-    valid: [ui('<Skeleton class="h-4 animate-pulse" />')],
-    invalid: [{ ...ui('<div class="h-4 animate-pulse bg-muted"></div>'), ...err() }],
+    valid: [buildUi('<Skeleton class="h-4 animate-pulse" />')],
+    invalid: [{ ...buildUi('<div class="h-4 animate-pulse bg-muted"></div>'), ...buildErr() }],
   },
 };
 
