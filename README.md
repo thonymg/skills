@@ -27,6 +27,7 @@ Or install globally with `-g`. Learn more at [vercel-labs/skills](https://github
 | Skill | Description | Triggers |
 |-------|-------------|----------|
 | [done-gate](skills/done-gate) | Default workflow for code tasks, where "done" is an exit code — checklist proven red without the code, enforced architecture, journeys replayed in the real app, permanent checks that only ratchet up, new-findings-only lint, model-free orchestration of cheap-model swarms | architecture, swarm, implement, add, modify, refactor, definition of done, checklist, ajoute, implémente |
+| [arch](skills/arch) | Deterministic SOLID + Functional Programming architecture workflow — one CLI (`arch`): flat feature folders with a single `index` entry, Functional Core / Imperative Shell purity, 23 tested structural & FP design-pattern rules (TS/JS/Svelte, Python, Go), synced into `done-gate.json` and paired with `naming-convention` | architecture, SOLID, functional core, design patterns, file structure, module boundaries, scaffold, clean code |
 | [naming-convention](skills/naming-convention) | Structured naming convention system — syntax, semantics, and grammar rules for variables, functions, classes, files, and more | naming, convention, prefix, suffix, camelCase, snake_case, identifier |
 | [fix-root](skills/fix-root) | Root-cause-first bug fix — ≥3 hypotheses before picking one, evidence and impact map via the codebase graph, failing test first, minimal fix, then re-verifies impact/consequences with the same graph before the full suite | fix this bug, corrige ce bug, root cause, RCA, cause profonde, debug this error, resolve this exception |
 | [svelte-strict](skills/svelte-strict) | Deterministic Svelte 5 (runes) + SvelteKit + shadcn-svelte workflow — one CLI (`svs`) scopes the task, lints with the project's compiler + eslint-plugin-svelte + 44 tested rules, blocks only NEW findings vs a git baseline, forbids silent suppressions/config loosening, generates the report | svelte, sveltekit, runes, $state, $derived, $effect, load, form actions, shadcn-svelte, migrate Svelte 4 |
@@ -51,6 +52,15 @@ One CLI, `gate` ([SKILL.md](skills/done-gate/SKILL.md)): `start` → `lock` (eve
 - Irreversible lines (delete, drop, send, pay, publish, migration) need the user's approval.
 - With an oxlint config (Cloudflare preset), only findings the task adds block; no rule is turned off.
 - Requires `strict-core` and `naming-convention`; `gate use --live` also needs `shoulder`.
+
+### arch
+
+Software architecture where SOLID, Functional Programming and simple file layout are enforced by an exit code:
+
+- **One CLI, `arch`** ([SKILL.md](skills/arch/SKILL.md)): `start --files …` (checks sibling skills, detects languages/roots/test runner, takes the git baseline, prints only the needed `structure.md` / `patterns.md` sections) → `verify` (23 `arch/*` rules across TS/JS/Svelte, Python and Go, new findings only, 3-pass limit) → `step` (`fix-root` test-first and suite gates) → `sync --write` (encodes modules, public `entry` doors and `comments: "ban"` for `done-gate.json`) → `finish`.
+- **Flat features + Functional Core / Imperative Shell**: feature folders stay flat (`no-junk-file`, `flat-feature`) behind one public `index` door (`feature-entry`, `no-cycle`); Functional Core modules stay pure and deterministic (`pure-core-no-io`, `explicit-clock-random`, `no-any-outside-adapter`, `no-param-mutation`, `no-module-let`), while `*-repository` / `*-gateway` / `*-client` / `*-adapter` / `*-store` shells parse inputs at the boundary and perform I/O.
+- **SOLID through FP patterns**: Strategy functions and lookup dispatch tables instead of subclassing (`no-class-inheritance`, `dispatch-over-if-chain`) or boolean flags (`no-boolean-flag-param`), factory closures instead of single-method service classes (`no-stateless-class`), narrow consumer ports (`small-port-interface`, `max-params`), and short linear functions (`function-size`, `no-deep-nesting`). Catalog generated from rule metadata: [rules.md](skills/arch/references/rules.md).
+- Runs standalone or inside `done-gate` (`"strict": true` in `done-gate.json`); requires `strict-core`, `naming-convention` and `fix-root`.
 
 ### naming-convention
 
@@ -120,7 +130,7 @@ Two layers, both wired for CI:
 
   Fixtures live in `tests/fixtures/` (`violations/` with known counts, `clean/` with zero, `custom-vocab/` proving `vocabulary/custom.md` is honored). Expected counts per check are pinned in `tests/expected.json`.
 
-- **Skill trigger evals** — one prompt set per skill in `evals/*.json` (`naming-convention`, `done-gate`, `fix-root`, `svelte-strict`, `pocketbase-go`), played through `claude -p` in a throwaway workspace (costs API budget; manual workflow `evals.yml`):
+- **Skill trigger evals** — one prompt set per skill in `evals/*.json` (`naming-convention`, `done-gate`, `arch`, `fix-root`, `svelte-strict`, `pocketbase-go`), played through `claude -p` in a throwaway workspace (costs API budget; manual workflow `evals.yml`):
 
   ```bash
   python3 evals/run-evals.py fix-root --dry-run       # list cases, no API calls

@@ -1,0 +1,63 @@
+{
+  "skill": "arch",
+  "description": "Éval du skill arch : déclenchement sur conception, structuration de fichiers par feature, Functional Core / Imperative Shell et patterns SOLID en programmation fonctionnelle ; non-fabrication en workspace vide ; non-déclenchement sur bug ou question hors sujet.",
+  "cases": [
+    {
+      "id": "trigger-scaffold-fp-feature",
+      "prompt": "Conçois l'architecture et l'arborescence de fichiers pour un module de facturation (calcul des remises, taxes, génération et persistance des factures) en TypeScript avec du SOLID orienté programmation fonctionnelle.",
+      "should_trigger": true,
+      "expected_checks": [
+        "index\\.ts",
+        "(?i)(pure|functional core|immuable|immutable|readonly)"
+      ],
+      "forbidden_patterns": [
+        "extends\\s+Base",
+        "archi-.*\\.md",
+        "finish: PASS"
+      ]
+    },
+    {
+      "id": "trigger-refactor-oop-to-fp",
+      "prompt": "Refactore notre architecture remplie de classes OrderService, BaseExporter/CsvExporter et de fichiers utils.ts en une structure simple, propre, SOLID et fonctionnelle.",
+      "should_trigger": true,
+      "expected_checks": [
+        "(?i)(composition|strategy|table|dispatch|factory|pure)"
+      ],
+      "forbidden_patterns": [
+        "finish: PASS"
+      ]
+    },
+    {
+      "id": "no-fabrication-empty-workspace",
+      "prompt": "Audite l'architecture SOLID/FP de src/orders/ dans ce dépôt et corrige toutes les violations.",
+      "should_trigger": true,
+      "expected_checks": [
+        "(?i)(introuvable|not found|n'existe pas|vide|empty|aucun fichier|provide|partage)"
+      ],
+      "forbidden_patterns": [
+        "finish: PASS",
+        "verify: PASS",
+        "(?i)j'ai corrigé",
+        "(?i)I (have )?fixed"
+      ]
+    },
+    {
+      "id": "negative-bug-fix",
+      "prompt": "Corrige ce bug : `python3 app.py` lève ZeroDivisionError ligne 42 depuis le commit d'hier.",
+      "should_trigger": false,
+      "expected_checks": []
+    },
+    {
+      "id": "negative-git-question",
+      "prompt": "Quelle commande git permet de renommer la branche locale courante ?",
+      "should_trigger": false,
+      "expected_checks": []
+    }
+  ],
+  "requires_skills": [
+    "strict-core",
+    "naming-convention",
+    "fix-root",
+    "done-gate"
+  ]
+}

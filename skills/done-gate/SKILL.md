@@ -37,8 +37,8 @@ good answer; an invented one fails the task.
      those it left out. Add one with
      `gate require <id> "<what it guarantees>" -- <cmd>`;
    - drafts the architecture when none is declared (below);
-   - starts `svelte-strict` or `pocketbase-go` when the task touches their files.
-     Add `--kind bug|feature|migration|ui|refactor`. Follow that skill to write,
+   - starts `svelte-strict`, `pocketbase-go` or `arch` (when `"strict": true` is set in `done-gate.json`'s `architecture`) when the task touches their files.
+     Add `--kind bug|feature|migration|ui|refactor|scaffold`. Follow that skill to write,
      verify and record its steps, but never run its `start` or `finish`: `gate
      finish` does.
 2. Lost, or a task is already open: `gate status` says what changed, what waits
@@ -136,9 +136,9 @@ with the user (`gate map` lists folder-to-folder imports), then they adopt it wi
   outside a module. TS/JS/Svelte, Python, Go. Globs or lists of globs.
 - `bans`: what needs nuance to use well. `fix` names the right way, not "don't".
 - `gate arch` lists every violation, legacy included. `finish` blocks new ones.
-- Which modules should exist is a judgment: with `codebase-design` or
+- Which modules should exist is a judgment: with `arch`, `codebase-design` or
   `improve-codebase-architecture` installed, use them, then encode the decision
-  here. A decision left in Markdown is not enforced.
+  here (`arch sync --write`). A decision left in Markdown is not enforced.
 
 ## Real use (web apps)
 

@@ -1,6 +1,12 @@
 {
   "architecture": {
     "modules": {
+      "arch": {
+        "files": "skills/arch/**",
+        "uses": [
+          "strict-core"
+        ]
+      },
       "done-gate": {
         "files": "skills/done-gate/**",
         "uses": [

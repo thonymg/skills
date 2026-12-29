@@ -7,10 +7,11 @@ import { buildMatcher } from './architecture.mjs';
 const LOCKFILES = { 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'bun.lock': 'bun', 'bun.lockb': 'bun' };
 const UNSAFE_RE = /no test specified|--watch\b|--write\b|--fix\b|publish|deploy|release|migrat|seed|reset|drop\b/i;
 const TYPES_RE = /svelte-check|\btsc\b|vue-tsc|astro check|tsrs/;
-const VALID_KINDS = ['bug', 'feature', 'migration', 'ui', 'refactor'];
+const VALID_KINDS = ['bug', 'feature', 'migration', 'ui', 'refactor', 'scaffold'];
 const SPECIALISTS = [
   { skill: 'svelte-strict', script: 'scripts/svs.mjs', stateFile: '.svelte-strict/state.json', manifest: 'package.json', fileRe: /\.svelte(\.[jt]s)?$/, manifestRe: /"svelte"\s*:/, kinds: ['bug', 'feature', 'migration', 'ui', 'refactor'] },
   { skill: 'pocketbase-go', script: 'scripts/pbg.mjs', stateFile: '.pocketbase-go/state.json', manifest: 'go.mod', fileRe: /\.go$/, manifestRe: /\/pocketbase\/pocketbase\s+v/, kinds: ['bug', 'feature', 'migration', 'refactor'] },
+  { skill: 'arch', script: 'scripts/arch.mjs', stateFile: '.arch/state.json', manifest: 'done-gate.json', fileRe: /\.((m|c)?(j|t)sx?|svelte|py|go)$/, manifestRe: /"strict"\s*:\s*true/, kinds: ['bug', 'feature', 'refactor', 'scaffold'] },
 ];
 
 function getScriptText(scripts, name, seen = new Set()) {
@@ -84,7 +85,8 @@ export function validateSpecialistKind(kind) {
 export function getSpecialistKind(specialist, kind) {
   validateSpecialistKind(kind);
   const kinds = specialist.kinds ?? SPECIALISTS.find((s) => s.skill === specialist.skill)?.kinds ?? VALID_KINDS;
-  if (kind === 'ui' && !kinds.includes('ui')) return 'feature';
+  if ((kind === 'ui' || kind === 'scaffold') && !kinds.includes(kind) && kinds.includes('feature')) return 'feature';
+  if (kind === 'migration' && !kinds.includes('migration') && kinds.includes('refactor')) return 'refactor';
   if (!kinds.includes(kind)) die(2, `gate start: ${specialist.skill} does not accept --kind ${kind} (allowed: ${kinds.join(', ')})`);
   return kind;
 }

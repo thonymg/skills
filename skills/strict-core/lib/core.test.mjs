@@ -13,6 +13,7 @@ const TOOLS = [
   { script: 'done-gate/scripts/gate.mjs', state: '.done-gate' },
   { script: 'svelte-strict/scripts/svs.mjs', state: '.svelte-strict' },
   { script: 'pocketbase-go/scripts/pbg.mjs', state: '.pocketbase-go' },
+  { script: 'arch/scripts/arch.mjs', state: '.arch' },
 ];
 
 function run(cwd, command, ...args) {
@@ -436,6 +437,7 @@ test('every skill script and code file contains zero comments', async () => {
   const { findComments } = await import('./comments.mjs');
   const targets = [
     'strict-core/lib/core.mjs', 'strict-core/lib/comments.mjs', 'strict-core/lib/core.test.mjs',
+    'arch/scripts/arch.mjs', 'arch/scripts/project-adapter.mjs', 'arch/scripts/rules.mjs', 'arch/scripts/lexer.mjs', 'arch/scripts/function-scanner.mjs', 'arch/scripts/scanner.mjs', 'arch/scripts/type-scanner.mjs', 'arch/scripts/analyzer.mjs',
     'done-gate/scripts/gate.mjs', 'done-gate/scripts/gate.test.mjs', 'done-gate/scripts/architecture.mjs', 'done-gate/scripts/usage.mjs', 'done-gate/scripts/swarm.mjs', 'done-gate/scripts/project.mjs',
     'fix-root/scripts/bisect-run.sh', 'fix-root/scripts/check-ledger.sh', 'fix-root/scripts/measure-repro.sh', 'fix-root/scripts/verify-suite.sh', 'fix-root/scripts/verify-test-first.sh',
     'svelte-strict/scripts/svs.mjs', 'svelte-strict/tooling/engine.mjs', 'svelte-strict/tooling/plugin/index.js', 'svelte-strict/tooling/plugin/util.js', 'svelte-strict/tooling/plugin/rules.test.mjs',

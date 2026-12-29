@@ -8,7 +8,7 @@ on:
         required: true
         default: naming-convention
         type: choice
-        options: [naming-convention, done-gate, fix-root, svelte-strict, pocketbase-go]
+        options: [naming-convention, done-gate, arch, fix-root, svelte-strict, pocketbase-go]
       trials:
         description: "Trials par cas"
         required: true

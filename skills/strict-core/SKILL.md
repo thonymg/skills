@@ -1,6 +1,6 @@
 ---
 name: strict-core
-description: Shared library of the svelte-strict, pocketbase-go and done-gate skills (state file, git baseline, scope, waivers, recorded steps, finish checks, report). Not a workflow; never invoke it directly — install it next to those skills.
+description: Shared library of the svelte-strict, pocketbase-go, arch and done-gate skills (state file, git baseline, scope, waivers, recorded steps, finish checks, report). Not a workflow; never invoke it directly — install it next to those skills.
 ---
 
 # strict-core
@@ -19,7 +19,7 @@ good answer; an invented one fails the task.
 ## What it holds
 
 `lib/core.mjs` holds the gate machinery shared by `svs` (svelte-strict), `pbg`
-(pocketbase-go) and `gate` (done-gate), so that all behave identically:
+(pocketbase-go), `arch` and `gate` (done-gate), so that all behave identically:
 
 - `.<tool>/state.json` written only by the CLI; task scope as globs; git baseline (`git stash create` or `HEAD`) so only NEW findings block; paths are relative to the project folder, which may be a sub-folder of the repository.
 - Waivers in `.<tool>/waivers.md`, written `non` by the CLI, validated `oui` only by the user.

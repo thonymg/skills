@@ -27,6 +27,7 @@ jobs:
       - name: Run core, done-gate, fix-root and static checks
         run: |
           bash tests/run-fix-root-tests.sh
+          bash tests/run-arch-tests.sh
           bash tests/run-done-gate-tests.sh
           bash tests/run-architecture-swarm-tests.sh
           bash tests/run-code-only-tests.sh

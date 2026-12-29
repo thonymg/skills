@@ -102,7 +102,7 @@ case_fixroot() {
 case_skills() {
   cd "$REPO" || return
   expect "aucun commentaire dans les skills, leurs tests et leurs exemples" 0 '' gate comments "skills/**" "tests/*" "evals/*.py"
-  local name; for name in done-gate fix-root svelte-strict pocketbase-go naming-convention; do
+  local name; for name in done-gate fix-root svelte-strict pocketbase-go naming-convention arch; do
     grep -qiE 'no comment|never.* comment' "skills/$name/SKILL.md" && ok "$name dit de ne pas commenter" || ko "$name ne dit rien des commentaires"
   done
 }
